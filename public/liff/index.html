@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>服務選單</title>
+<link rel="stylesheet" href="style.css">
+<script src="https://static.line-scdn.net/liff/edge/2/sdk.js" charset="utf-8"></script>
+</head>
+<body>
+<!--
+  LIFF 入口（LIFF Endpoint URL = https://網域/liff/）
+  開啟 https://liff.line.me/{LIFF_ID}/booking.html 時，LINE 會先載入這頁並帶上 liff.state，
+  liff.init() 會自動轉到 /liff/booking.html。直接開這頁則顯示選單。
+-->
+<main id="main"><div class="loading">載入中…</div></main>
+<script>
+(async () => {
+  const main = document.getElementById('main');
+  try {
+    const cfg = await fetch('/api/config').then((r) => r.json());
+    if (cfg.liffId && window.liff) await liff.init({ liffId: cfg.liffId });
+    if (new URLSearchParams(location.search).has('liff.state')) return; // LIFF 正在轉址
+    main.innerHTML = `<div class="card" style="margin-top:30px;text-align:center">
+      <h2>${cfg.store.store_name.replace(/[<>&]/g, '')}</h2>
+      <div class="options" style="margin-top:16px">
+        <a class="btn" href="booking.html">📅 線上預約</a>
+        <a class="btn" href="shop.html">🛍 線上購物</a>
+        <a class="btn" href="member.html">👤 會員中心</a>
+      </div></div>`;
+  } catch (e) {
+    main.innerHTML = '<div class="empty">載入失敗，請稍後再試</div>';
+  }
+})();
+</script>
+</body>
+</html>
