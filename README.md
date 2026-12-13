@@ -108,6 +108,13 @@ LINE_CHANNEL_ACCESS_TOKEN=xxx LIFF_ID=xxx npm run richmenu -- my-menu.png   # �
 ```
 選單版位（3×2）：線上預約／線上購物／會員中心／我的訂單／營業資訊／AI 客服。
 
+目前上線的選單（「線上預約」「我的訂單」改連 D.STUDIO 預約網站）：
+```bash
+LINE_CHANNEL_ACCESS_TOKEN=xxx LIFF_ID=2013153531-ABmIAoP9 \
+BOOKING_URL=https://liff.line.me/2013153531-V9bYSqv1 \
+ORDERS_URL='https://liff.line.me/2013153531-V9bYSqv1?view=mine' npm run richmenu
+```
+
 ---
 
 ## 聊天室關鍵字

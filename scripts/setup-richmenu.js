@@ -1,6 +1,6 @@
 // 建立 LINE 聊天室下方的圖文選單並設為預設（在自己電腦上執行一次即可）
 // 用法：
-//   LINE_CHANNEL_ACCESS_TOKEN=xxx LIFF_ID=xxx BOOKING_URL=（選填，外部預約網址） BASE_URL=https://line-store.xxx.workers.dev npm run richmenu [圖片路徑]
+//   LINE_CHANNEL_ACCESS_TOKEN=xxx LIFF_ID=xxx BOOKING_URL=（選填，外部預約網址） ORDERS_URL=（選填，「我的訂單」網址） BASE_URL=https://line-store.xxx.workers.dev npm run richmenu [圖片路徑]
 // 圖片預設 assets/richmenu.jpg（2500x1686，1MB 以內）
 import fs from 'node:fs';
 import path from 'node:path';
@@ -37,7 +37,7 @@ const { richMenuId } = await line('https://api.line.me/v2/bot/richmenu', {
       area(0, 0, { type: 'uri', label: '線上預約', uri: liffUrl(config, 'booking.html') }),
       area(1, 0, { type: 'uri', label: '線上購物', uri: liffUrl(config, 'shop.html') }),
       area(2, 0, { type: 'uri', label: '會員中心', uri: liffUrl(config, 'member.html') }),
-      area(0, 1, { type: 'uri', label: '我的訂單', uri: liffUrl(config, 'member.html?tab=orders') }),
+      area(0, 1, { type: 'uri', label: '我的訂單', uri: process.env.ORDERS_URL || liffUrl(config, 'member.html?tab=orders') }),
       area(1, 1, { type: 'message', label: '營業資訊', text: '營業資訊' }),
       area(2, 1, { type: 'message', label: 'AI 客服', text: '您好，我想詢問問題' }),
     ],
