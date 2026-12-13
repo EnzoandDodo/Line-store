@@ -27,6 +27,7 @@ ${s.ai_extra_prompt}
 - 只根據下方「店家資料」回答。資料中沒有的資訊（例如個別價格例外、醫療建議、不在清單上的服務）不要自行編造，請說明會由專人回覆，或請客人致電 ${s.store_phone}。
 - 你不能直接幫客人預約、下單、取消或退款。需要時請引導客人點選聊天室下方的按鈕：「線上預約」「線上購物」「會員中心」。
 - 若客人情緒激動、要求真人或涉及客訴退款，請道歉並說明已通知專人，稍後會由店員回覆。
+- 客人問自己的預約或訂單狀態時，直接根據下方「目前對話的會員」的資料回答；資料寫「無」就告訴客人目前查不到紀錄，並請客人到「會員中心」查看，或說明下單時使用的 LINE 帳號是否相同。不要說你無法查詢。
 
 # 店家資料
 店名：${s.store_name}
@@ -50,15 +51,47 @@ ${products.map((x) => `- ${x.name}：NT$${x.price}${x.stock <= 0 ? '（目前缺
 ${faqs.map((f) => `Q：${f.question}\nA：${f.answer}`).join('\n\n') || '（無）'}`;
 }
 
+const ORDER_STATUS = { pending: '待付款', paid: '已付款（準備中）', shipped: '已出貨', completed: '已完成', cancelled: '已取消', refunded: '已退款' };
+const DSTUDIO_STATUS = { new: '待確認', confirmed: '已確認' };
+
+/** 會員最近 5 筆購物訂單 */
+export const recentMemberOrders = (db, memberId) => all(db, `
+  SELECT o.order_no, o.amount, o.status, o.delivery, o.created_at,
+    (SELECT GROUP_CONCAT(i.name || ' x' || i.quantity, '、') FROM order_items i WHERE i.order_id = o.id) AS items
+  FROM orders o WHERE o.member_id = ? AND o.type = 'product'
+  ORDER BY o.id DESC LIMIT 5`, memberId);
+
+/** D.STUDIO 預約網站（dstudio-db）裡這位 LINE 使用者即將到來的預約；沒有綁定或查詢失敗時回傳 [] */
+export async function dstudioBookings(dstudioDb, lineUserId) {
+  if (!dstudioDb || !lineUserId) return [];
+  try {
+    const { results } = await dstudioDb.prepare(`SELECT date, time, items, status FROM bookings
+      WHERE line_user_id = ?1 AND date >= ?2 AND status IN ('new','confirmed') ORDER BY date, time LIMIT 5`)
+      .bind(lineUserId, booking.todayStr()).all();
+    return results.map((r) => ({ ...r, items: JSON.parse(r.items).map((i) => i.title).join('、') }));
+  } catch (err) {
+    console.error('[dstudio bookings]', err.message);
+    return [];
+  }
+}
+
 /** 每位會員的即時資訊（放在快取斷點之後） */
-export async function buildMemberContext(db, member) {
+export async function buildMemberContext(db, member, dstudioDb) {
   const now = twNow();
-  const upcoming = await booking.upcomingMemberBookings(db, member.id);
+  const [upcoming, orders, studio] = await Promise.all([
+    booking.upcomingMemberBookings(db, member.id),
+    recentMemberOrders(db, member.id),
+    dstudioBookings(dstudioDb, member.line_user_id),
+  ]);
   return `# 目前對話的會員
 現在時間：${booking.todayStr()} 週${WEEKDAYS[now.getUTCDay()]} ${String(now.getUTCHours()).padStart(2, '0')}:${String(now.getUTCMinutes()).padStart(2, '0')}
 稱呼：${member.name || member.display_name || '客人'}
 會員等級：${member.tier}，點數：${member.points}
-即將到來的預約：${upcoming.length ? upcoming.map((b) => `${b.date} ${b.start_time} ${b.service_name}（${b.staff_name || '不指定'}）${b.status === 'awaiting_payment' ? '［待付訂金］' : ''}`).join('；') : '無'}`;
+即將到來的預約：${[
+    ...upcoming.map((b) => `${b.date} ${b.start_time} ${b.service_name}（${b.staff_name || '不指定'}）${b.status === 'awaiting_payment' ? '［待付訂金］' : ''}`),
+    ...studio.map((b) => `${b.date} ${b.time} ${b.items}（D.STUDIO 線上預約，${DSTUDIO_STATUS[b.status] || b.status}）`),
+  ].join('；') || '無'}
+最近的購物訂單：${orders.length ? orders.map((o) => `${o.order_no}（${o.created_at.slice(0, 10)}）${o.items || ''}，NT$${o.amount}，${ORDER_STATUS[o.status] || o.status}${o.delivery === 'pickup' ? '，到店取貨' : '，宅配'}`).join('；') : '無'}`;
 }
 
 export function saveMessage(db, memberId, role, content) {
@@ -217,7 +250,7 @@ const GENERATORS = { claude: generateWithClaude, gemini: generateWithGemini, gro
 export async function generate(cx, member, messages, { preferred = 'auto', only } = {}) {
   const chain = only ? [only].filter((n) => PROVIDERS[n]?.available(cx)) : providerChain(cx, preferred);
   if (!chain.length) return null;
-  const [knowledge, memberContext] = await Promise.all([buildStoreKnowledge(cx.db), buildMemberContext(cx.db, member)]);
+  const [knowledge, memberContext] = await Promise.all([buildStoreKnowledge(cx.db), buildMemberContext(cx.db, member, cx.env?.DSTUDIO_DB)]);
   const errors = [];
   for (const name of chain) {
     try {

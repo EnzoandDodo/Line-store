@@ -229,3 +229,18 @@ test('AI 供應商順序與自動備援', async () => {
   assert.deepEqual(providerChain(cx({ gemini: 'g', groq: 'q' }), 'gemini'), ['gemini', 'groq', 'workers-ai']);
   assert.deepEqual(providerChain(cx({ groq: 'q' }), 'gemini'), ['groq', 'workers-ai']); // 選了未設定的 → 依自動順序
 });
+
+test('AI 客服：會員資料包含購物訂單與 D.STUDIO 預約', async () => {
+  const { dstudioBookings, buildMemberContext } = await import('../src/services/ai.js');
+  assert.deepEqual(await dstudioBookings(null, 'U1'), []);
+  const broken = { prepare: () => { throw new Error('no table'); } };
+  assert.deepEqual(await dstudioBookings(broken, 'U1'), []); // 查詢失敗不影響 AI 回覆
+  const rows = [{ date: '2099-01-05', time: '12:00', status: 'confirmed', items: JSON.stringify([{ title: '睫毛管理' }, { title: '修眉' }]) }];
+  const studio = { prepare: () => ({ bind: () => ({ all: async () => ({ results: rows }) }) }) };
+  // 用假的 D1 模擬本店資料庫：沒有預約、一筆已出貨訂單
+  const db = { prepare: (sql) => ({ bind: () => ({ all: async () => ({ results: /FROM orders/.test(sql)
+    ? [{ order_no: 'A001', amount: 680, status: 'shipped', delivery: 'delivery', created_at: '2026-12-10 10:00:00', items: '護髮油 x1' }] : [] }) }) }) };
+  const ctx = await buildMemberContext(db, { id: 1, line_user_id: 'U1', display_name: '小美', tier: '一般', points: 0 }, studio);
+  assert.match(ctx, /2099-01-05 12:00 睫毛管理、修眉（D\.STUDIO 線上預約，已確認）/);
+  assert.match(ctx, /A001（2026-12-10）護髮油 x1，NT\$680，已出貨，宅配/);
+});

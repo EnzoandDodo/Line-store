@@ -17,6 +17,12 @@ database_name = "line-store"
 database_id = "63b2d990-110e-4ab9-8646-3a3b326cbb34"
 migrations_dir = "migrations"
 
+# D.STUDIO 預約網站的資料庫（只讀取：讓 AI 客服查得到客人在 dstudio 的預約）
+[[d1_databases]]
+binding = "DSTUDIO_DB"
+database_name = "dstudio-db"
+database_id = "c1056302-be90-41d6-b509-3d189e1f2e54"
+
 # 每 5 分鐘清除逾時未付款訂單
 [triggers]
 crons = ["*/5 * * * *"]
