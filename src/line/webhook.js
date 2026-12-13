@@ -39,7 +39,7 @@ async function handleEvent(cx, event) {
 
   if (event.type === 'follow') {
     await getOrCreateMember(cx, userId);
-    return line.reply(config, event.replyToken, [msg.text(config, settings.welcome_message, false), msg.menuCard(config, settings.store_name)]);
+    return line.reply(config, event.replyToken, [msg.text(config, settings.welcome_message), msg.menuCard(config, settings.store_name)]);
   }
 
   if (event.type === 'unfollow') {

@@ -1,23 +1,13 @@
-// LINE 訊息樣板（Flex Message / Quick Reply）
+// LINE 訊息樣板（Flex Message）
 // 每個函式的第一個參數 config 用來產生 LIFF 連結
 
 export const liffUrl = (config, page) => (config.line.liffId
   ? `https://liff.line.me/${config.line.liffId}/${page}`
   : `${config.baseUrl}/liff/${page}`);
 
-const quickReply = (config) => ({
-  items: [
-    { type: 'action', action: { type: 'uri', label: '📅 線上預約', uri: liffUrl(config, 'booking.html') } },
-    { type: 'action', action: { type: 'uri', label: '🛍 線上購物', uri: liffUrl(config, 'shop.html') } },
-    { type: 'action', action: { type: 'uri', label: '👤 會員中心', uri: liffUrl(config, 'member.html') } },
-    { type: 'action', action: { type: 'message', label: '💬 營業資訊', text: '營業時間' } },
-  ],
-});
-
-export function text(config, t, withQuickReply = true) {
-  const msg = { type: 'text', text: String(t).slice(0, 5000) };
-  if (withQuickReply) msg.quickReply = quickReply(config);
-  return msg;
+// 不附快速回覆按鈕：聊天室下方已有圖文選單
+export function text(config, t) {
+  return { type: 'text', text: String(t).slice(0, 5000) };
 }
 
 export function menuCard(config, storeName) {
