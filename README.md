@@ -108,11 +108,11 @@ LINE_CHANNEL_ACCESS_TOKEN=xxx LIFF_ID=xxx npm run richmenu -- my-menu.png   # �
 ```
 選單版位（3×2）：線上預約／線上購物／會員中心／我的訂單／營業資訊／AI 客服。
 
-目前上線的選單（「線上預約」「我的訂單」改連 D.STUDIO 預約網站）：
+目前上線的是 D.STUDIO 版選單（線上預約／我的預約／服務價目／預約須知／交通位置／線上客服，圖片 `assets/richmenu-dstudio.jpg`，由 `assets/richmenu-dstudio.html` 產生）：
 ```bash
-LINE_CHANNEL_ACCESS_TOKEN=xxx LIFF_ID=2013153531-ABmIAoP9 \
-BOOKING_URL=https://liff.line.me/2013153531-V9bYSqv1 \
-ORDERS_URL='https://liff.line.me/2013153531-V9bYSqv1?view=mine' npm run richmenu
+node scripts/render-richmenu.js            # 修改 html 後重新產生圖片
+LINE_CHANNEL_ACCESS_TOKEN=xxx STUDIO_URL=https://liff.line.me/2013153531-V9bYSqv1 \
+MAP_URL='https://maps.google.com/?q=臺北市大安區安和路一段21巷18號1樓' npm run richmenu
 ```
 
 ---

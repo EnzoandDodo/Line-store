@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<!-- D.STUDIO 圖文選單（2500×1686）。用 scripts/render-richmenu.js 轉成 assets/richmenu-dstudio.jpg -->
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@500;700&family=Cormorant+Garamond:wght@500&display=block" rel="stylesheet">
+<style>
+  html,body{margin:0;width:2500px;height:1686px;background:#141311}
+  .grid{display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(2,1fr);width:2500px;height:1686px}
+  .c{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:34px;color:#f4f1ec;
+     border-right:2px solid #3a332a;border-bottom:2px solid #3a332a;background:radial-gradient(circle at 50% 42%,#221f1b 0%,#141311 70%)}
+  .c:nth-child(3n){border-right:0}.c:nth-child(n+4){border-bottom:0}
+  .c.main{background:radial-gradient(circle at 50% 42%,#2b251d 0%,#17140f 72%)}
+  svg{width:170px;height:170px;stroke:#c3a174;fill:none;stroke-width:3.2;stroke-linecap:round;stroke-linejoin:round}
+  .zh{font:700 108px/1 "Noto Serif TC",serif;letter-spacing:.12em;margin-right:-.12em}
+  .en{font:500 46px/1 "Cormorant Garamond",serif;letter-spacing:.32em;color:#a8865a;margin-right:-.32em}
+  .frame{position:absolute;inset:26px;border:1.5px solid rgba(168,134,90,.35);pointer-events:none}
+</style>
+</head>
+<body>
+<div class="grid">
+  <div class="c main"><div class="frame"></div>
+    <svg viewBox="0 0 64 64"><rect x="9" y="13" width="46" height="42" rx="2"/><path d="M9 25h46M21 8v10M43 8v10"/><path d="M24 39l6 6 11-12"/></svg>
+    <div class="zh">線上預約</div><div class="en">BOOK NOW</div></div>
+  <div class="c"><div class="frame"></div>
+    <svg viewBox="0 0 64 64"><rect x="13" y="9" width="38" height="47" rx="2"/><path d="M22 22h20M22 32h20M22 42h12"/></svg>
+    <div class="zh">我的預約</div><div class="en">MY BOOKINGS</div></div>
+  <div class="c"><div class="frame"></div>
+    <svg viewBox="0 0 64 64"><path d="M32 8c-7 9-7 17 0 24 7-7 7-15 0-24z"/><path d="M14 40c10 0 15 4 18 14 3-10 8-14 18-14"/><path d="M8 54h48"/></svg>
+    <div class="zh">服務價目</div><div class="en">MENU &amp; PRICE</div></div>
+  <div class="c"><div class="frame"></div>
+    <svg viewBox="0 0 64 64"><path d="M16 8h24l10 10v38H16z"/><path d="M40 8v10h10M23 30h20M23 39h20M23 48h12"/></svg>
+    <div class="zh">預約須知</div><div class="en">POLICY</div></div>
+  <div class="c"><div class="frame"></div>
+    <svg viewBox="0 0 64 64"><path d="M32 57s17-15 17-29a17 17 0 0 0-34 0c0 14 17 29 17 29z"/><circle cx="32" cy="28" r="6"/></svg>
+    <div class="zh">交通位置</div><div class="en">LOCATION</div></div>
+  <div class="c"><div class="frame"></div>
+    <svg viewBox="0 0 64 64"><path d="M10 14h44v30H30l-12 10V44h-8z"/><path d="M22 29h.5M32 29h.5M42 29h.5" stroke-width="6"/></svg>
+    <div class="zh">線上客服</div><div class="en">CONTACT</div></div>
+</div>
+</body>
+</html>
