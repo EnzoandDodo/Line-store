@@ -42,6 +42,6 @@ ADMIN_USERNAME = "admin"
 # BASE_URL 可不設，預設使用請求的網址
 LINE_LOGIN_CHANNEL_ID = "2013153531"
 LIFF_ID = "2013153531-ABmIAoP9"
-# 「線上預約」按鈕連到的網址（留空則使用內建的 LIFF 預約頁）
-BOOKING_URL = "https://dstudio.jesse-chang1974.workers.dev"
+# 「線上預約」按鈕連到的網址（LIFF「線上預約」→ https://dstudio.jesse-chang1974.workers.dev；留空則使用內建的 LIFF 預約頁）
+BOOKING_URL = "https://liff.line.me/2013153531-V9bYSqv1"
 # LINEPAY_CHANNEL_ID = ""
