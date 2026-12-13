@@ -34,6 +34,23 @@ $('#loginForm').onsubmit = async (e) => {
   } catch (err) { $('#loginErr').textContent = err.message; }
 };
 $('#logout').onclick = async () => { await api('/logout', { method: 'POST' }); showLogin(); };
+$('#chpw').onclick = () => {
+  modal(`<h2>修改後台密碼</h2><form class="form" id="pwf">
+    <label>目前密碼</label><input type="password" name="current" autocomplete="current-password" required>
+    <label>新密碼（至少 8 個字元）</label><input type="password" name="next" autocomplete="new-password" minlength="8" maxlength="128" required>
+    <label>再輸入一次新密碼</label><input type="password" name="again" autocomplete="new-password" required>
+    <div class="muted">修改後，其他裝置上的後台登入會被登出。</div>
+    <div class="foot"><button type="button" class="btn" onclick="closeModal()">取消</button><button class="btn primary">確認修改</button></div></form>`);
+  $('#pwf').onsubmit = async (e) => {
+    e.preventDefault();
+    const f = Object.fromEntries(new FormData(e.target));
+    if (f.next !== f.again) return alert('兩次輸入的新密碼不一樣');
+    try {
+      await api('/password', { method: 'POST', body: { current: f.current, next: f.next } });
+      closeModal(); alert('密碼已修改，下次請用新密碼登入');
+    } catch (err) { alertErr(err); }
+  };
+};
 
 // ---------------- 頁面 ----------------
 const pages = {};
@@ -316,7 +333,7 @@ pages.settings = async () => {
     <h3>AI 客服</h3>
     <label>AI 自動回覆</label><select name="ai_enabled"><option value="true" ${s.ai_enabled === 'true' ? 'selected' : ''}>開啟</option><option value="false" ${s.ai_enabled !== 'true' ? 'selected' : ''}>關閉（全部由真人回覆）</option></select>
     <label>優先使用的 AI（失敗或額度用完時自動改用其他已設定的 AI）</label><select name="ai_provider">
-      ${[['auto', '自動（Claude → Gemini → Groq → Cloudflare）'], ['gemini', 'Google Gemini（免費額度）'], ['groq', 'Groq（免費額度）'], ['workers-ai', 'Cloudflare Workers AI（免費額度）'], ['claude', 'Claude（付費）']]
+      ${[['auto', '自動（Claude → Groq → Gemini → Cloudflare）'], ['gemini', 'Google Gemini（免費額度）'], ['groq', 'Groq（免費額度）'], ['workers-ai', 'Cloudflare Workers AI（免費額度）'], ['claude', 'Claude（付費）']]
         .map(([v, t]) => `<option value="${v}" ${s.ai_provider === v ? 'selected' : ''}>${t}${v === 'auto' || (statusInfo.aiProviders || []).some((p) => p.name === v) ? '' : '　— 未設定金鑰'}</option>`).join('')}</select>
     <label>AI 額外指示（語氣、注意事項、優惠活動等）</label><textarea name="ai_extra_prompt" rows="4">${esc(s.ai_extra_prompt)}</textarea>
     <div class="foot"><button type="button" class="btn" id="preview">檢視 AI 使用的店家資料</button><button class="btn primary">儲存設定</button></div></form>

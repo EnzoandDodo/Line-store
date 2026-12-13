@@ -172,6 +172,29 @@ test('後台：需登入、登入後可看儀表板與管理', async () => {
   assert.match(prompt.data.prompt, /測試沙龍/);
 });
 
+test('後台：修改密碼後舊密碼與舊登入失效', async () => {
+  const login = async (password) => call('/api/admin/login', { method: 'POST', user: null, body: { username: 'admin', password } });
+  const first = await login('pw');
+  const other = first.res.headers.get('set-cookie').split(';')[0]; // 模擬另一台裝置的登入
+  const opt = { admin: true, user: null };
+  const pw = (body) => call('/api/admin/password', { ...opt, method: 'POST', body });
+  assert.equal((await pw({ current: 'wrong', next: 'newpass123' })).status, 400);
+  assert.equal((await pw({ current: 'pw', next: 'short' })).status, 400);
+  const ch = await pw({ current: 'pw', next: 'newpass123' });
+  assert.equal(ch.status, 200);
+  cookie = ch.res.headers.get('set-cookie').split(';')[0]; // 目前這個瀏覽器拿到新的登入
+  assert.equal((await call('/api/admin/me', opt)).status, 200);
+  const saved = cookie;
+  cookie = other;
+  assert.equal((await call('/api/admin/me', opt)).status, 401); // 其他裝置被登出
+  cookie = saved;
+  assert.equal((await login('pw')).status, 401);
+  assert.equal((await login('newpass123')).status, 200);
+  const s = await call('/api/admin/settings', opt);
+  assert.equal(Object.keys(s.data).some((k) => k.startsWith('_')), false); // 密碼雜湊不會外流
+  assert.equal((await pw({ current: 'newpass123', next: 'pw-restored' })).status, 200);
+});
+
 test('Webhook：未設定 LINE 時回 503', async () => {
   assert.equal((await call('/webhook', { method: 'POST', body: {} })).status, 503);
 });

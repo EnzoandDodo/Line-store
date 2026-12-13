@@ -1,7 +1,7 @@
 // 後台管理 API
 import { Hono } from 'hono';
 import { all, first, run, stmt, getSettings, setSettings } from '../db.js';
-import { requireAdmin, adminLogin, adminLogout } from '../auth.js';
+import { requireAdmin, adminLogin, adminLogout, adminChangePassword } from '../auth.js';
 import * as booking from '../services/booking.js';
 import * as orders from '../services/orders.js';
 import * as members from '../services/members.js';
@@ -15,6 +15,7 @@ const body = (c) => c.req.json().catch(() => ({}));
 admin.post('/login', adminLogin);
 admin.post('/logout', adminLogout);
 admin.use('*', requireAdmin);
+admin.post('/password', adminChangePassword);
 
 admin.get('/me', (c) => {
   const { config } = c.get('cx');

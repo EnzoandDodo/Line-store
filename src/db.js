@@ -26,7 +26,7 @@ export const run = (db, sql, ...params) => db.prepare(sql).bind(...params).run()
 export const stmt = (db, sql, ...params) => db.prepare(sql).bind(...params);
 
 export async function getSettings(db) {
-  const rows = await all(db, 'SELECT key, value FROM settings');
+  const rows = (await all(db, 'SELECT key, value FROM settings')).filter((r) => !r.key.startsWith('_')); // _ 開頭為內部資料（如後台密碼雜湊）
   return { ...DEFAULT_SETTINGS, ...Object.fromEntries(rows.map((r) => [r.key, r.value])) };
 }
 
