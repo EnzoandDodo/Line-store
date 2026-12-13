@@ -103,7 +103,7 @@ export const recentMemberOrders = (db, memberId) => all(db, `
 export async function dstudioBookings(dstudioDb, lineUserId) {
   if (!dstudioDb || !lineUserId) return [];
   try {
-    const { results } = await dstudioDb.prepare(`SELECT date, time, items, status FROM bookings
+    const { results } = await dstudioDb.prepare(`SELECT * FROM bookings
       WHERE line_user_id = ?1 AND date >= ?2 AND status IN ('new','confirmed') ORDER BY date, time LIMIT 5`)
       .bind(lineUserId, booking.todayStr()).all();
     return results.map((r) => ({ ...r, items: JSON.parse(r.items).map((i) => i.title).join('、') }));
@@ -114,6 +114,8 @@ export async function dstudioBookings(dstudioDb, lineUserId) {
 }
 
 const { mdw } = studio;
+// D.STUDIO LINE Pay 定金狀態
+const DEPOSIT_TEXT = { pending: '尚未付款（請客人用 LINE Pay 轉帳後，到「我的預約」按「我已付定金」）', reported: '客人已回報付款，店家對帳中', paid: '已收到' };
 const listBlock = (title, lines, empty) => `## ${title}\n${lines.length ? lines.map((l) => `- ${l}`).join('\n') : empty}`;
 
 /** 每位會員的即時資訊（放在快取斷點之後） */
@@ -132,7 +134,7 @@ export async function buildMemberContext(db, member, dstudioDb) {
 會員等級：${member.tier}，點數：${member.points}
 ${listBlock('預約（即將到來）', [
     ...upcoming.map((b) => `${mdw(b.date)} ${b.start_time} ${b.service_name}（設計師：${b.staff_name || '不指定'}），狀態：${b.status === 'awaiting_payment' ? '待付訂金' : '已確認'}`),
-    ...studioBks.map((b) => `${mdw(b.date)} ${b.time} ${b.items}（D.STUDIO），狀態：${DSTUDIO_STATUS[b.status] || b.status}`),
+    ...studioBks.map((b) => `${mdw(b.date)} ${b.time} ${b.items}（D.STUDIO），狀態：${DSTUDIO_STATUS[b.status] || b.status}${DEPOSIT_TEXT[b.deposit_status] ? `，定金 NT$${b.deposit}：${DEPOSIT_TEXT[b.deposit_status]}` : ''}`),
   ], '這位客人目前沒有即將到來的預約。')}
 ${studioMode ? '' : listBlock('購物訂單（最近 5 筆）', orders.map((o) => `訂單 ${o.order_no}（${o.created_at.slice(0, 10)} 下單）${o.items || ''}，NT$${o.amount}，狀態：${ORDER_STATUS[o.status] || o.status}，${o.delivery === 'pickup' ? '到店取貨' : '宅配'}`),
     '這位客人沒有購物訂單。')}${dstudioDb ? `\n${listBlock('最近可預約時段（尚未被預約）', slots.map((x) => `${mdw(x.date)} ${x.time}`), '目前線上沒有可預約的時段。')}` : ''}`;
