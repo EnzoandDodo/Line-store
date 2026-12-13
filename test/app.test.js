@@ -170,6 +170,16 @@ test('後台：需登入、登入後可看儀表板與管理', async () => {
   assert.equal(del.status, 400); // 已有預約，不可刪除
   const prompt = await call('/api/admin/ai/prompt', opt);
   assert.match(prompt.data.prompt, /測試沙龍/);
+  const chats = await call('/api/admin/chats', opt);
+  assert.equal(chats.status, 200);
+  assert.ok(Array.isArray(chats.data));
+  const pause = await call('/api/admin/chats/1/ai', { ...opt, method: 'PUT', body: { paused: true } });
+  assert.equal(pause.data.ai_paused, 1);
+  assert.equal((await call('/api/admin/chats/1', { ...opt, method: 'POST', body: { text: '' } })).status, 400);
+  const sent = await call('/api/admin/chats/1', { ...opt, method: 'POST', body: { text: '您好，這是店員' } });
+  assert.equal(sent.status, 200);
+  const conv = await call('/api/admin/chats/1', opt);
+  assert.equal(conv.data.messages.at(-1).role, 'staff');
 });
 
 test('後台：修改密碼後舊密碼與舊登入失效', async () => {

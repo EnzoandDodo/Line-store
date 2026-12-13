@@ -7,6 +7,7 @@ import * as orders from '../services/orders.js';
 import * as members from '../services/members.js';
 import * as linepay from '../services/linepay.js';
 import * as ai from '../services/ai.js';
+import * as chat from '../services/chat.js';
 import * as notify from '../line/notify.js';
 
 const admin = new Hono();
@@ -216,39 +217,22 @@ admin.post('/members/:id/points', async (c) => {
 });
 
 // ---------- 客服對話 ----------
-admin.get('/chats', async (c) => c.json(await all(c.get('cx').db, `
-  SELECT m.id member_id, COALESCE(m.name, m.display_name) member_name, m.picture_url, m.ai_paused,
-    c.content last_message, c.role last_role, c.created_at last_at
-  FROM members m JOIN chat_messages c ON c.id = (SELECT MAX(id) FROM chat_messages WHERE member_id = m.id)
-  ORDER BY c.id DESC LIMIT 200`)));
+admin.get('/chats', async (c) => c.json(await chat.listChats(c.get('cx').db)));
 
-admin.get('/chats/:memberId', async (c) => {
-  const { db } = c.get('cx');
-  const id = Number(c.req.param('memberId'));
-  return c.json({
-    member: await members.getMember(db, id),
-    messages: (await all(db, 'SELECT * FROM chat_messages WHERE member_id = ? ORDER BY id DESC LIMIT 200', id)).reverse(),
-  });
-});
+admin.get('/chats/:memberId', async (c) => c.json(await chat.getChat(c.get('cx').db, Number(c.req.param('memberId')))));
 
 // 真人客服回覆（LINE push）
 admin.post('/chats/:memberId', async (c) => {
-  const cx = c.get('cx');
-  const m = await members.getMember(cx.db, Number(c.req.param('memberId')));
-  const text = String((await body(c)).text || '').trim();
-  if (!m || !text) return c.json({ error: '請輸入訊息' }, 400);
-  await ai.saveMessage(cx.db, m.id, 'staff', text);
-  notify.text(cx, m.line_user_id, text);
-  return c.json({ ok: true });
+  try {
+    return c.json(await chat.staffReply(c.get('cx'), Number(c.req.param('memberId')), (await body(c)).text));
+  } catch (err) {
+    return c.json({ error: err.message }, 400);
+  }
 });
 
 // 切換 AI 自動回覆（真人接手）
-admin.put('/chats/:memberId/ai', async (c) => {
-  const { db } = c.get('cx');
-  const id = Number(c.req.param('memberId'));
-  await run(db, 'UPDATE members SET ai_paused = ? WHERE id = ?', (await body(c)).paused ? 1 : 0, id);
-  return c.json(await members.getMember(db, id));
-});
+admin.put('/chats/:memberId/ai', async (c) =>
+  c.json(await chat.setAiPaused(c.get('cx').db, Number(c.req.param('memberId')), (await body(c)).paused)));
 
 // 檢視 AI 客服目前使用的店家知識
 admin.get('/ai/prompt', async (c) => c.json({ prompt: await ai.buildStoreKnowledge(c.get('cx').db) }));
