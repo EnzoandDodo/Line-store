@@ -252,6 +252,15 @@ admin.put('/chats/:memberId/ai', async (c) => {
 // 檢視 AI 客服目前使用的店家知識
 admin.get('/ai/prompt', async (c) => c.json({ prompt: await ai.buildStoreKnowledge(c.get('cx').db) }));
 
+// 列出某家 AI 可用的模型
+admin.get('/ai/models', async (c) => {
+  try {
+    return c.json({ models: await ai.listModels(c.get('cx'), c.req.query('provider')) });
+  } catch (err) {
+    return c.json({ error: String(err?.message || err) }, 502);
+  }
+});
+
 // 測試 AI 客服（不經過 LINE、不寫入對話紀錄）
 // provider：只測某一家（空白 = 依後台設定，含自動備援）；model：暫時指定其他模型做比較
 admin.post('/ai/test', async (c) => {

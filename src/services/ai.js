@@ -256,3 +256,17 @@ export async function replyTo(cx, member, userText) {
   await saveMessage(db, member.id, 'assistant', replyText);
   return replyText;
 }
+
+/** 列出 Gemini / Groq 目前帳號可用的模型（後台選模型用） */
+export async function listModels(cx, provider) {
+  if (provider === 'groq' && cx.config.ai.groqKey) {
+    const d = await fetchJson('https://api.groq.com/openai/v1/models', { headers: { Authorization: `Bearer ${cx.config.ai.groqKey}` } }, 'Groq');
+    return (d.data || []).filter((m) => m.active !== false).map((m) => m.id).sort();
+  }
+  if (provider === 'gemini' && cx.config.ai.geminiKey) {
+    const d = await fetchJson('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', { headers: { 'x-goog-api-key': cx.config.ai.geminiKey } }, 'Gemini');
+    return (d.models || []).filter((m) => (m.supportedGenerationMethods || []).includes('generateContent'))
+      .map((m) => m.name.replace(/^models\//, '')).sort();
+  }
+  return [];
+}
