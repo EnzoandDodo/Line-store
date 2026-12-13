@@ -22,7 +22,7 @@ admin.get('/me', (c) => {
     username: c.get('admin'),
     status: {
       line: config.lineEnabled, liff: Boolean(config.line.liffId && config.line.loginChannelId), linePay: config.linePayEnabled,
-      linePaySandbox: config.linePay.sandbox, ai: Boolean(ai.aiProvider(c.get('cx'))), aiProvider: ai.aiProvider(c.get('cx')), devMode: config.devMode,
+      linePaySandbox: config.linePay.sandbox, ai: Boolean(ai.aiProvider(c.get('cx'))), aiProviders: ai.configuredProviders(c.get('cx')), devMode: config.devMode,
     },
   });
 });
@@ -252,21 +252,27 @@ admin.put('/chats/:memberId/ai', async (c) => {
 // 檢視 AI 客服目前使用的店家知識
 admin.get('/ai/prompt', async (c) => c.json({ prompt: await ai.buildStoreKnowledge(c.get('cx').db) }));
 
-// 測試 AI 客服（不經過 LINE、不寫入對話紀錄）；model 可暫時指定其他 Workers AI 模型做比較
+// 測試 AI 客服（不經過 LINE、不寫入對話紀錄）
+// provider：只測某一家（空白 = 依後台設定，含自動備援）；model：暫時指定其他模型做比較
 admin.post('/ai/test', async (c) => {
   const cx = c.get('cx');
-  const { question, model } = await body(c);
+  const { question, provider, model } = await body(c);
   if (!String(question || '').trim()) return c.json({ error: '請輸入問題' }, 400);
-  if (model) cx.config.ai.workersModel = String(model);
-  const provider = ai.aiProvider(cx);
-  if (!provider) return c.json({ error: 'AI 客服尚未啟用' }, 400);
+  if (provider && !ai.PROVIDERS[provider]) return c.json({ error: '未知的 AI 供應商' }, 400);
+  if (model) {
+    const key = { 'workers-ai': 'workersModel', gemini: 'geminiModel', groq: 'groqModel', claude: 'model' }[provider || 'workers-ai'];
+    cx.config.ai[key] = String(model);
+  }
+  const settings = await getSettings(cx.db);
   const member = { id: 0, name: '測試客人', tier: '一般會員', points: 0 };
   const started = Date.now();
   try {
-    const answer = await ai.generate(cx, member, [{ role: 'user', content: String(question).slice(0, 1000) }]);
-    return c.json({ answer, provider, ms: Date.now() - started });
+    const r = await ai.generate(cx, member, [{ role: 'user', content: String(question).slice(0, 1000) }],
+      provider ? { only: provider } : { preferred: settings.ai_provider });
+    if (!r) return c.json({ error: provider ? `${ai.PROVIDERS[provider].label} 尚未設定金鑰` : 'AI 客服尚未啟用' }, 400);
+    return c.json({ answer: r.text, provider: r.provider, skipped: r.errors, ms: Date.now() - started });
   } catch (err) {
-    return c.json({ error: `AI 錯誤：${err?.message || err}`, provider }, 502);
+    return c.json({ error: `AI 錯誤：${err?.message || err}` }, 502);
   }
 });
 

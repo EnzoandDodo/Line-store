@@ -89,15 +89,40 @@ const FALLBACK_REPLY = '不好意思，這個問題我先幫您轉給店員，�
 
 const BUSY_REPLY = '抱歉，客服系統暫時忙碌中，請稍後再試，或點選下方按鈕使用線上服務 🙏';
 
-/** 目前使用的 AI：有 ANTHROPIC_API_KEY 用 Claude，否則用 Cloudflare Workers AI（免費額度） */
-export function aiProvider(cx) {
-  if (cx.config.ai.apiKey) return { name: 'claude', model: cx.config.ai.model };
-  if (cx.env?.AI) return { name: 'workers-ai', model: cx.config.ai.workersModel };
-  return null;
+// ---------------- AI 供應商 ----------------
+// claude：付費、品質最好；gemini / groq / workers-ai：有免費額度
+export const PROVIDERS = {
+  claude: { label: 'Claude', available: (cx) => Boolean(cx.config.ai.apiKey), model: (cx) => cx.config.ai.model },
+  gemini: { label: 'Google Gemini', available: (cx) => Boolean(cx.config.ai.geminiKey), model: (cx) => cx.config.ai.geminiModel },
+  groq: { label: 'Groq', available: (cx) => Boolean(cx.config.ai.groqKey), model: (cx) => cx.config.ai.groqModel },
+  'workers-ai': { label: 'Cloudflare Workers AI', available: (cx) => Boolean(cx.env?.AI), model: (cx) => cx.config.ai.workersModel },
+};
+const AUTO_ORDER = ['claude', 'gemini', 'groq', 'workers-ai'];
+
+/**
+ * 依序要嘗試的供應商：先用後台選的（auto = 依 Claude → Gemini → Groq → Workers AI），
+ * 失敗（額度用完、逾時…）時自動改用下一個已設定的供應商。
+ */
+export function providerChain(cx, preferred = 'auto') {
+  const available = AUTO_ORDER.filter((n) => PROVIDERS[n].available(cx));
+  if (preferred && preferred !== 'auto' && available.includes(preferred)) {
+    return [preferred, ...available.filter((n) => n !== preferred)];
+  }
+  return available;
 }
 
-async function generateWithClaude(cx, knowledge, memberContext, messages) {
-  const client = new Anthropic({ apiKey: cx.config.ai.apiKey });
+/** 目前會優先使用的 AI（沒有任何可用時回傳 null） */
+export function aiProvider(cx, preferred = 'auto') {
+  const [name] = providerChain(cx, preferred);
+  return name ? { name, label: PROVIDERS[name].label, model: PROVIDERS[name].model(cx) } : null;
+}
+
+export function configuredProviders(cx) {
+  return AUTO_ORDER.filter((n) => PROVIDERS[n].available(cx)).map((n) => ({ name: n, label: PROVIDERS[n].label, model: PROVIDERS[n].model(cx) }));
+}
+
+async function generateWithClaude(cx, system, messages) {
+  const client = new Anthropic({ apiKey: cx.config.ai.apiKey, maxRetries: 1 });
   try {
     const response = await client.beta.messages.create({
       model: cx.config.ai.model,
@@ -106,18 +131,17 @@ async function generateWithClaude(cx, knowledge, memberContext, messages) {
       fallbacks: 'default',
       output_config: { effort: 'low' },
       system: [
-        { type: 'text', text: knowledge, cache_control: { type: 'ephemeral' } },
-        { type: 'text', text: memberContext },
+        { type: 'text', text: system.knowledge, cache_control: { type: 'ephemeral' } },
+        { type: 'text', text: system.memberContext },
       ],
       messages,
     });
     if (response.stop_reason === 'refusal') return FALLBACK_REPLY;
-    return response.content.filter((b) => b.type === 'text').map((b) => b.text).join('').trim() || FALLBACK_REPLY;
+    return response.content.filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
   } catch (err) {
-    if (err instanceof Anthropic.RateLimitError) console.error('[AI] rate limited');
-    else if (err instanceof Anthropic.AuthenticationError) console.error('[AI] invalid ANTHROPIC_API_KEY');
-    else if (err instanceof Anthropic.APIError) console.error(`[AI] API error ${err.status}: ${err.message}`);
-    else console.error('[AI] error', err);
+    if (err instanceof Anthropic.RateLimitError) throw new Error('Claude 請求太頻繁（429）');
+    if (err instanceof Anthropic.AuthenticationError) throw new Error('ANTHROPIC_API_KEY 無效');
+    if (err instanceof Anthropic.APIError) throw new Error(`Claude API 錯誤 ${err.status}: ${err.message}`);
     throw err;
   }
 }
@@ -132,25 +156,80 @@ export function cleanReply(text) {
     .trim();
 }
 
-async function generateWithWorkersAI(cx, knowledge, memberContext, messages) {
+const plainSystem = (system) => `${system.knowledge}\n\n${system.memberContext}\n\n請一律使用繁體中文回答。`;
+
+async function generateWithWorkersAI(cx, system, messages) {
   const result = await cx.env.AI.run(cx.config.ai.workersModel, {
-    messages: [{ role: 'system', content: `${knowledge}\n\n${memberContext}\n\n請一律使用繁體中文回答。` }, ...messages],
+    messages: [{ role: 'system', content: plainSystem(system) }, ...messages],
     max_tokens: 800,
     temperature: 0.3,
   });
-  const text = typeof result?.response === 'string' ? result.response
+  return typeof result?.response === 'string' ? result.response
     : result?.choices?.[0]?.message?.content ?? (typeof result === 'string' ? result : '');
-  return cleanReply(text) || FALLBACK_REPLY;
 }
 
-/** 產生回覆文字（不寫入對話紀錄） */
-export async function generate(cx, member, messages) {
-  const provider = aiProvider(cx);
-  if (!provider) return null;
+async function fetchJson(url, init, label) {
+  const res = await fetch(url, { ...init, signal: AbortSignal.timeout(20000) });
+  const text = await res.text();
+  if (!res.ok) throw new Error(`${label} 錯誤 ${res.status}: ${text.slice(0, 300)}`);
+  return JSON.parse(text);
+}
+
+// Google Gemini（generateContent API）
+async function generateWithGemini(cx, system, messages) {
+  const model = cx.config.ai.geminiModel;
+  const data = await fetchJson(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': cx.config.ai.geminiKey },
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: plainSystem(system) }] },
+      contents: messages.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
+      generationConfig: { temperature: 0.3, maxOutputTokens: 2048 },
+    }),
+  }, 'Gemini');
+  const cand = data.candidates?.[0];
+  if (!cand) throw new Error(`Gemini 沒有回覆（${data.promptFeedback?.blockReason || '未知原因'}）`);
+  return (cand.content?.parts || []).filter((p) => !p.thought).map((p) => p.text || '').join('');
+}
+
+// Groq（OpenAI 相容 API）
+async function generateWithGroq(cx, system, messages) {
+  const data = await fetchJson('https://api.groq.com/openai/v1/chat/completions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cx.config.ai.groqKey}` },
+    body: JSON.stringify({
+      model: cx.config.ai.groqModel,
+      messages: [{ role: 'system', content: plainSystem(system) }, ...messages],
+      temperature: 0.3,
+      max_tokens: 1024,
+    }),
+  }, 'Groq');
+  return data.choices?.[0]?.message?.content || '';
+}
+
+const GENERATORS = { claude: generateWithClaude, gemini: generateWithGemini, groq: generateWithGroq, 'workers-ai': generateWithWorkersAI };
+
+/**
+ * 產生回覆文字（不寫入對話紀錄）。
+ * 依 providerChain 順序嘗試，回傳 { text, provider, errors }；全部失敗時丟出錯誤。
+ * options.only：只用指定的供應商（後台測試用）
+ */
+export async function generate(cx, member, messages, { preferred = 'auto', only } = {}) {
+  const chain = only ? [only].filter((n) => PROVIDERS[n]?.available(cx)) : providerChain(cx, preferred);
+  if (!chain.length) return null;
   const [knowledge, memberContext] = await Promise.all([buildStoreKnowledge(cx.db), buildMemberContext(cx.db, member)]);
-  return provider.name === 'claude'
-    ? generateWithClaude(cx, knowledge, memberContext, messages)
-    : generateWithWorkersAI(cx, knowledge, memberContext, messages);
+  const errors = [];
+  for (const name of chain) {
+    try {
+      const text = cleanReply(await GENERATORS[name](cx, { knowledge, memberContext }, messages));
+      if (!text) throw new Error('回覆是空的');
+      return { text, provider: { name, label: PROVIDERS[name].label, model: PROVIDERS[name].model(cx) }, errors };
+    } catch (err) {
+      console.error(`[AI] ${name} failed:`, err?.message || err);
+      errors.push(`${PROVIDERS[name].label}：${err?.message || err}`);
+    }
+  }
+  throw new Error(errors.join('；'));
 }
 
 /**
@@ -162,13 +241,14 @@ export async function replyTo(cx, member, userText) {
   await saveMessage(db, member.id, 'user', userText);
   const settings = await getSettings(db);
   if (!aiProvider(cx) || settings.ai_enabled !== 'true' || member.ai_paused) return null;
+  const preferred = settings.ai_provider || 'auto';
 
   const messages = await loadHistory(db, member.id);
   if (!messages.length) return null;
 
   let replyText;
   try {
-    replyText = await generate(cx, member, messages);
+    replyText = (await generate(cx, member, messages, { preferred })).text;
   } catch (err) {
     console.error('[AI] generate failed', err?.message || err);
     replyText = BUSY_REPLY;

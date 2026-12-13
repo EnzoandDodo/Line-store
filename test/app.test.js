@@ -197,3 +197,12 @@ test('AI 回覆清理：移除思考過程與 Markdown', async () => {
   assert.equal(cleanReply('<think>想一下</think>\n**有的**，附近有停車場'), '有的，附近有停車場');
   assert.equal(cleanReply('## 營業時間\n10:00–20:00'), '營業時間\n10:00–20:00');
 });
+
+test('AI 供應商順序與自動備援', async () => {
+  const { providerChain } = await import('../src/services/ai.js');
+  const cx = (k) => ({ env: { AI: {} }, config: { ai: { apiKey: '', geminiKey: k.gemini || '', groqKey: k.groq || '' } } });
+  assert.deepEqual(providerChain(cx({})), ['workers-ai']);
+  assert.deepEqual(providerChain(cx({ gemini: 'g', groq: 'q' })), ['gemini', 'groq', 'workers-ai']);
+  assert.deepEqual(providerChain(cx({ gemini: 'g', groq: 'q' }), 'groq'), ['groq', 'gemini', 'workers-ai']);
+  assert.deepEqual(providerChain(cx({ groq: 'q' }), 'gemini'), ['groq', 'workers-ai']); // 選了未設定的 → 依自動順序
+});

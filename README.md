@@ -81,9 +81,18 @@ npm run deploy             # 網址：https://line-store.<你的子網域>.worke
 付款流程：建立訂單 → 呼叫 LINE Pay Request API → 使用者在 LINE Pay 付款 → LINE Pay 導回 `/pay/linepay/confirm` → 伺服器呼叫 Confirm API → 訂單改為已付款、加點數、推播收據。
 未付款訂單保留 20 分鐘，逾時自動取消並釋放庫存／預約時段。
 
-### 5. AI 客服（Claude）
-到 [Claude Console](https://platform.claude.com/) 建立 API key，設為 secret `ANTHROPIC_API_KEY`。
-預設模型為 `claude-opus-5-5`（可用 `AI_MODEL` 更換），使用 `effort: low` 讓回覆快速，店家資料使用 prompt cache 降低成本；遇到模型拒答時會自動改用備援模型（server-side fallback）。
+### 5. AI 客服
+支援四家 AI，**設定幾家都可以**，後台「店家設定 → 優先使用的 AI」選要先用哪一家；失敗或免費額度用完時，會自動改用下一家已設定的 AI：
+
+| AI | 費用 | 設定方式（Cloudflare → line-store → Settings → Variables and Secrets，類型 Secret） |
+|---|---|---|
+| Cloudflare Workers AI | 每日免費額度 | 不用設定，已內建（模型：`WORKERS_AI_MODEL`） |
+| Google Gemini | 有免費方案 | `GEMINI_API_KEY`（[Google AI Studio](https://aistudio.google.com/apikey) 取得；模型：`GEMINI_MODEL`） |
+| Groq | 有免費方案 | `GROQ_API_KEY`（[Groq Console](https://console.groq.com/keys) 取得；模型：`GROQ_MODEL`） |
+| Claude | 付費 | `ANTHROPIC_API_KEY`（[Claude Console](https://platform.claude.com/) 取得；模型：`AI_MODEL`） |
+
+自動順序為 Claude → Gemini → Groq → Workers AI。後台「店家設定」最下方的「測試 AI 客服」可以指定只用某一家，比較回答品質。
+各家免費方案的額度與條款會變動，請以官網為準（例如 Gemini 免費方案的對話內容可能被用於改進產品）。
 
 AI 只根據以下資料回答，不會亂編價格或承諾：
 - 後台「店家設定」（地址、營業時間、運費、規則、AI 額外指示）

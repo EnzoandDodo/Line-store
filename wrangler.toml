@@ -35,6 +35,9 @@ LINEPAY_SANDBOX = "true"
 AI_MODEL = "claude-opus-5-5"
 # 免費 AI 客服使用的 Workers AI 模型
 WORKERS_AI_MODEL = "@cf/mistralai/mistral-small-3.1-24b-instruct"
+# Gemini / Groq 使用的模型（金鑰請設為 secret：GEMINI_API_KEY、GROQ_API_KEY）
+GEMINI_MODEL = "gemini-2.5-flash"
+GROQ_MODEL = "llama-3.3-70b-versatile"
 ADMIN_USERNAME = "admin"
 # BASE_URL 可不設，預設使用請求的網址
 LINE_LOGIN_CHANNEL_ID = "2013153531"
