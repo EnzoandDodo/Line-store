@@ -119,9 +119,10 @@ const listBlock = (title, lines, empty) => `## ${title}\n${lines.length ? lines.
 /** 每位會員的即時資訊（放在快取斷點之後） */
 export async function buildMemberContext(db, member, dstudioDb) {
   const now = twNow();
+  const studioMode = Boolean(dstudioDb); // D.STUDIO 模式：只看 dstudio 的預約，不顯示本系統的範例預約與購物訂單
   const [upcoming, orders, studioBks, slots] = await Promise.all([
-    booking.upcomingMemberBookings(db, member.id),
-    recentMemberOrders(db, member.id),
+    studioMode ? [] : booking.upcomingMemberBookings(db, member.id),
+    studioMode ? [] : recentMemberOrders(db, member.id),
     dstudioBookings(dstudioDb, member.line_user_id),
     studio.openSlots(dstudioDb),
   ]);
@@ -133,7 +134,7 @@ ${listBlock('預約（即將到來）', [
     ...upcoming.map((b) => `${mdw(b.date)} ${b.start_time} ${b.service_name}（設計師：${b.staff_name || '不指定'}），狀態：${b.status === 'awaiting_payment' ? '待付訂金' : '已確認'}`),
     ...studioBks.map((b) => `${mdw(b.date)} ${b.time} ${b.items}（D.STUDIO），狀態：${DSTUDIO_STATUS[b.status] || b.status}`),
   ], '這位客人目前沒有即將到來的預約。')}
-${listBlock('購物訂單（最近 5 筆）', orders.map((o) => `訂單 ${o.order_no}（${o.created_at.slice(0, 10)} 下單）${o.items || ''}，NT$${o.amount}，狀態：${ORDER_STATUS[o.status] || o.status}，${o.delivery === 'pickup' ? '到店取貨' : '宅配'}`),
+${studioMode ? '' : listBlock('購物訂單（最近 5 筆）', orders.map((o) => `訂單 ${o.order_no}（${o.created_at.slice(0, 10)} 下單）${o.items || ''}，NT$${o.amount}，狀態：${ORDER_STATUS[o.status] || o.status}，${o.delivery === 'pickup' ? '到店取貨' : '宅配'}`),
     '這位客人沒有購物訂單。')}${dstudioDb ? `\n${listBlock('最近可預約時段（尚未被預約）', slots.map((x) => `${mdw(x.date)} ${x.time}`), '目前線上沒有可預約的時段。')}` : ''}`;
 }
 
