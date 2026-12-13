@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>線上購物</title>
+<link rel="stylesheet" href="style.css">
+<script src="https://static.line-scdn.net/liff/edge/2/sdk.js" charset="utf-8"></script>
+<script src="common.js"></script>
+</head>
+<body>
+<header><h1>🛍 線上購物</h1><span class="sub" id="storeName"></span></header>
+<main id="main"><div class="loading">載入中…</div></main>
+<div class="bottom hidden" id="bottom"><div class="inner">
+  <div class="row" style="margin-bottom:8px"><span class="muted" id="cartInfo"></span><span class="price" id="cartTotal"></span></div>
+  <button class="btn" id="next">結帳</button>
+</div></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let products = [], me = null, view = 'list';
+const cart = JSON.parse(sessionStorage.getItem('cart') || '{}'); // productId -> qty
+const saveCart = () => sessionStorage.setItem('cart', JSON.stringify(cart));
+const ICON = { '洗護': '🧴', '造型': '💇', '頭皮': '🌿', '禮券': '🎁' };
+
+function subtotal() { return products.reduce((s, p) => s + (cart[p.id] || 0) * p.price, 0); }
+function count() { return Object.values(cart).reduce((a, b) => a + b, 0); }
+function shipping(delivery) {
+  const st = App.config.store; const sub = subtotal();
+  return delivery === 'delivery' && sub < st.free_shipping_over ? st.shipping_fee : 0;
+}
+
+function renderList() {
+  view = 'list';
+  const cats = [...new Set(products.map(p => p.category || '其他'))];
+  $('main').innerHTML = cats.map(c => `<div class="card"><h2>${App.esc(c)}</h2>
+    ${products.filter(p => (p.category || '其他') === c).map(p => `
+      <div class="product list-item">
+        <div class="img">${p.image_url ? `<img src="${App.esc(p.image_url)}" alt="">` : (ICON[p.category] || '🛍')}</div>
+        <div class="info">
+          <div class="t" style="font-weight:600">${App.esc(p.name)}</div>
+          <div class="muted">${App.esc(p.description || '')}</div>
+          <div class="row" style="margin-top:6px">
+            <span class="price">${App.money(p.price)}</span>
+            ${p.stock <= 0 ? '<span class="badge off">售完</span>' : `<span class="qty">
+              <button data-dec="${p.id}">−</button><span>${cart[p.id] || 0}</span><button data-inc="${p.id}">＋</button></span>`}
+          </div>
+        </div>
+      </div>`).join('')}</div>`).join('') || '<div class="empty">目前沒有商品</div>';
+
+  document.querySelectorAll('[data-inc]').forEach(b => b.onclick = () => {
+    const p = products.find(x => x.id == b.dataset.inc);
+    if ((cart[p.id] || 0) >= p.stock) return App.toast('已達庫存上限');
+    cart[p.id] = (cart[p.id] || 0) + 1; saveCart(); renderList();
+  });
+  document.querySelectorAll('[data-dec]').forEach(b => b.onclick = () => {
+    const id = b.dataset.dec; if (!cart[id]) return;
+    cart[id]--; if (!cart[id]) delete cart[id]; saveCart(); renderList();
+  });
+  $('next').textContent = '結帳';
+  updateBottom();
+}
+
+function renderCheckout() {
+  view = 'checkout';
+  const st = App.config.store;
+  $('main').innerHTML = `
+    <div class="card"><h2>購物清單</h2>
+      ${products.filter(p => cart[p.id]).map(p => `<div class="row list-item"><span>${App.esc(p.name)} × ${cart[p.id]}</span><span>${App.money(p.price * cart[p.id])}</span></div>`).join('')}
+      <div class="row list-item"><span>運費</span><span id="ship"></span></div>
+    </div>
+    <div class="card"><h2>取貨方式</h2>
+      <div class="options">
+        <button class="opt sel" data-del="pickup"><span class="t">到店取貨</span><div class="d">${App.esc(st.store_address)}</div></button>
+        <button class="opt" data-del="delivery"><span class="t">宅配到府</span><div class="d">運費 ${App.money(st.shipping_fee)}，滿 ${App.money(st.free_shipping_over)} 免運</div></button>
+      </div>
+      <div id="addr" class="hidden">
+        <label>收件人 *</label><input id="recipient" value="${App.esc(me?.name || me?.display_name || '')}">
+        <label>手機 *</label><input id="phone" type="tel" value="${App.esc(me?.phone || '')}">
+        <label>地址 *</label><input id="address">
+      </div>
+      <label>備註</label><textarea id="note" rows="2"></textarea>
+    </div>
+    <div class="card muted">付款方式：<b style="color:#06C755">LINE Pay</b>。按下付款後將開啟 LINE Pay 完成付款，付款後可獲得會員點數。</div>
+    <button class="btn ghost" id="back">← 繼續購物</button>`;
+  let delivery = 'pickup';
+  const refresh = () => { $('ship').textContent = App.money(shipping(delivery)); updateBottom(delivery); };
+  document.querySelectorAll('[data-del]').forEach(b => b.onclick = () => {
+    delivery = b.dataset.del;
+    document.querySelectorAll('[data-del]').forEach(x => x.classList.toggle('sel', x === b));
+    $('addr').classList.toggle('hidden', delivery !== 'delivery');
+    refresh();
+  });
+  $('back').onclick = renderList;
+  $('next').textContent = '使用 LINE Pay 付款';
+  $('next').onclick = () => checkout(delivery);
+  refresh();
+}
+
+function updateBottom(delivery) {
+  const n = count();
+  $('bottom').classList.toggle('hidden', n === 0);
+  $('cartInfo').textContent = `共 ${n} 件`;
+  $('cartTotal').textContent = App.money(subtotal() + (view === 'checkout' ? shipping(delivery) : 0));
+  if (view === 'list') $('next').onclick = renderCheckout;
+}
+
+async function checkout(delivery) {
+  const body = {
+    items: Object.entries(cart).map(([productId, quantity]) => ({ productId: Number(productId), quantity })),
+    delivery, note: $('note').value.trim(),
+  };
+  if (delivery === 'delivery') {
+    Object.assign(body, { recipient: $('recipient').value.trim(), phone: $('phone').value.trim(), address: $('address').value.trim() });
+    if (!body.recipient || !body.phone || !body.address) return App.toast('請填寫收件資料');
+  }
+  $('next').disabled = true;
+  try {
+    const r = await App.api('/orders', { method: 'POST', body });
+    for (const k of Object.keys(cart)) delete cart[k];
+    saveCart();
+    App.toast(`前往 LINE Pay 付款，請於 ${r.paymentTimeoutMin} 分鐘內完成`);
+    setTimeout(() => App.goPay(r.paymentUrl), 800);
+  } catch (e) {
+    App.toast(e.message);
+    $('next').disabled = false;
+  }
+}
+
+(async () => {
+  try {
+    await App.init();
+    $('storeName').textContent = App.config.store.store_name;
+    [products, { member: me }] = await Promise.all([App.api('/products'), App.api('/me')]);
+    for (const id of Object.keys(cart)) if (!products.find(p => p.id == id && p.stock > 0)) delete cart[id];
+    renderList();
+  } catch (e) { $('main').innerHTML = `<div class="empty">${App.esc(e.message)}</div>`; }
+})();
+</script>
+</body>
+</html>

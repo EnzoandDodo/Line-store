@@ -1,0 +1,125 @@
+# LINE 官方帳號商店系統（美髮 / 美容沙龍）
+
+在 LINE 官方帳號裡提供：
+
+| 功能 | 說明 |
+|---|---|
+| 📅 **預約** | 選服務 → 設計師（可不指定）→ 日期 → 時段。自動避開公休日與已被預約的時段；可設定某些服務須先用 LINE Pay 付訂金。預約成功／取消會推播 LINE 通知。 |
+| 🛍 **購物** | 商品列表、購物車、到店取貨或宅配（滿額免運），以 LINE Pay 付款，自動扣庫存。 |
+| 👤 **會員登入管理** | 透過 LIFF 用 LINE 帳號自動登入，不需另外註冊。會員中心可看預約、訂單、點數、修改資料；消費自動累積點數與升級。 |
+| 💬 **文字 AI 客服** | 使用 Claude，依店家資料、服務、商品、AI 知識庫自動回答。可隨時「真人接手」暫停 AI，由店員在後台回覆。 |
+| 🖥 **後台管理** | 儀表板、預約、訂單（出貨／退款）、會員（點數調整、備註）、客服對話、服務項目、設計師、商品、AI 知識庫、店家設定。 |
+| 💳 **引導至 LINE Pay 付費** | 購物與預約訂金都導向 LINE Pay（在 LINE App 內直接開啟 LINE Pay），付款完成自動確認訂單並推播收據；後台可一鍵退款。 |
+
+另外附有聊天室下方的**圖文選單**（`assets/richmenu.jpg`，可換成自己的設計）。
+
+---
+
+## 快速開始（本機試用，不需任何 LINE 帳號）
+
+```bash
+npm install
+cp .env.example .env      # DEV_MODE=true 即可試用
+npm start
+```
+
+- 後台：http://localhost:3000/admin/ （帳密為 `.env` 的 `ADMIN_USERNAME` / `ADMIN_PASSWORD`）
+- 預約：http://localhost:3000/liff/booking.html
+- 購物：http://localhost:3000/liff/shop.html
+- 會員：http://localhost:3000/liff/member.html （網址加 `?dev=名字` 可模擬不同會員）
+
+開發模式下會使用「假會員」與「模擬付款」。執行測試：`npm test`。
+
+---
+
+## 正式上線步驟
+
+### 1. 部署伺服器
+需要一個 **HTTPS 公開網址**（例如 Render、Railway、Fly.io、GCP Cloud Run 或自己的 VPS）。
+Node.js 20 以上。資料存在 `data/store.db`（SQLite），請確認該資料夾是永久磁碟並定期備份。
+把網址填入 `.env` 的 `BASE_URL`，並設定 `DEV_MODE=false`。
+
+### 2. LINE Messaging API（聊天機器人）
+1. 到 [LINE Developers](https://developers.line.biz/console/) 建立 Provider，選擇你的官方帳號對應的 **Messaging API channel**。
+2. 取得 **Channel secret**、發行 **Channel access token (long-lived)** → 填入 `LINE_CHANNEL_SECRET`、`LINE_CHANNEL_ACCESS_TOKEN`。
+3. Webhook URL 設為 `https://你的網址/webhook`，開啟「Use webhook」。
+4. 到 [LINE Official Account Manager](https://manager.line.biz/) → 回應設定：**關閉「自動回應訊息」**、開啟 Webhook（否則官方預設回覆會和 AI 客服重複）。
+
+### 3. LINE Login + LIFF（會員登入、預約／購物頁）
+1. 在同一個 Provider 建立 **LINE Login channel**，Channel ID 填入 `LINE_LOGIN_CHANNEL_ID`。
+2. 在該 channel 的 LIFF 頁籤新增 LIFF app：
+   - Size：`Full`
+   - Endpoint URL：`https://你的網址/liff/`
+   - Scopes：勾選 `openid`、`profile`
+   - Bot link feature：`On (Aggressive)`（引導加入官方帳號好友）
+3. 取得 LIFF ID 填入 `LIFF_ID`。
+4. 將 LINE Login channel 設為 **Published**。
+
+### 4. LINE Pay
+1. 申請 [LINE Pay 商家](https://pay.line.me/tw/center/main)（測試可先申請 [Sandbox](https://pay.line.me/tw/developers/techsupport/sandbox/creation)）。
+2. 商家中心 → 管理付款連結 → 管理連結金鑰，取得 Channel ID / Channel Secret Key → 填入 `LINEPAY_CHANNEL_ID`、`LINEPAY_CHANNEL_SECRET`。
+3. 測試用 `LINEPAY_SANDBOX=true`，正式收款改為 `false`。
+4. 若商家中心有設定 IP 白名單，請加入伺服器的對外 IP。
+
+付款流程：建立訂單 → 呼叫 LINE Pay Request API → 使用者在 LINE Pay 付款 → LINE Pay 導回 `/pay/linepay/confirm` → 伺服器呼叫 Confirm API → 訂單改為已付款、加點數、推播收據。
+未付款訂單保留 20 分鐘，逾時自動取消並釋放庫存／預約時段。
+
+### 5. AI 客服（Claude）
+到 [Claude Console](https://platform.claude.com/) 建立 API key，填入 `ANTHROPIC_API_KEY`。
+預設模型為 `claude-opus-5-5`（可用 `AI_MODEL` 更換），使用 `effort: low` 讓回覆快速，店家資料使用 prompt cache 降低成本；遇到模型拒答時會自動改用備援模型（server-side fallback）。
+
+AI 只根據以下資料回答，不會亂編價格或承諾：
+- 後台「店家設定」（地址、營業時間、運費、規則、AI 額外指示）
+- 服務項目、設計師、商品
+- 「AI 知識庫」的問答
+
+資料以外的問題，AI 會請客人等待專人回覆；店員可在後台「客服對話」看到並以店員身分回覆，或勾選「真人接手」讓 AI 暫停。
+
+### 6. 圖文選單
+```bash
+npm run richmenu                 # 使用 assets/richmenu.jpg
+npm run richmenu -- my-menu.png  # 使用自己的圖（2500×1686，1MB 以內）
+```
+選單版位（3×2）：線上預約／線上購物／會員中心／我的訂單／營業資訊／AI 客服。
+
+---
+
+## 聊天室關鍵字
+
+| 使用者輸入 | 回覆 |
+|---|---|
+| 選單、服務 | 服務選單卡片 |
+| 預約 | 預約按鈕 |
+| 購物、商城 | 商城按鈕 |
+| 會員、我的預約、我的訂單、點數 | 會員中心按鈕 |
+| 營業時間、地址、電話、營業資訊 | 店家資訊 |
+| 其他文字 | AI 客服回覆 |
+
+每則回覆下方都會附上快速按鈕（預約／購物／會員／營業資訊）。
+
+---
+
+## 專案結構
+
+```
+src/
+  server.js            啟動入口
+  app.js               Express 路由組裝
+  config.js            讀取 .env
+  db.js                SQLite 資料表與店家設定
+  seed.js              首次啟動的範例資料（美髮沙龍）
+  auth.js              LIFF ID Token 驗證、後台登入
+  line/                webhook、訊息樣板、推播通知
+  services/            預約、訂單、會員、LINE Pay、AI 客服
+  routes/              api（LIFF 前端）、admin（後台）、pay（LINE Pay 回呼）
+public/
+  liff/                預約、購物、會員中心頁
+  admin/               後台
+  pay/result.html      付款結果頁
+scripts/setup-richmenu.js  建立圖文選單
+test/                  端對端測試
+```
+
+## 安全提醒
+- 正式環境務必 `DEV_MODE=false`，並設定強密碼的 `ADMIN_PASSWORD` 與長隨機字串 `SESSION_SECRET`。
+- `.env` 與 `data/` 不要上傳到 Git（已列在 `.gitignore`）。

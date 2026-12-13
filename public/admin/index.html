@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>店家後台</title>
+<link rel="stylesheet" href="admin.css">
+</head>
+<body>
+<div id="login" class="login hidden">
+  <form id="loginForm" class="login-box">
+    <h1>店家後台登入</h1>
+    <input name="username" placeholder="帳號" autocomplete="username" required>
+    <input name="password" type="password" placeholder="密碼" autocomplete="current-password" required>
+    <button class="btn primary">登入</button>
+    <div id="loginErr" class="err"></div>
+  </form>
+</div>
+
+<div id="app" class="layout hidden">
+  <aside>
+    <div class="brand" id="brand">店家後台</div>
+    <nav id="nav">
+      <a data-page="dashboard">📊 儀表板</a>
+      <a data-page="bookings">📅 預約管理</a>
+      <a data-page="orders">🧾 訂單管理</a>
+      <a data-page="members">👥 會員管理</a>
+      <a data-page="chats">💬 客服對話 <span id="chatBadge" class="pill hidden"></span></a>
+      <div class="sep">設定</div>
+      <a data-page="services">✂️ 服務項目</a>
+      <a data-page="staff">🧑‍🎨 設計師</a>
+      <a data-page="products">🛍 商品</a>
+      <a data-page="faqs">🤖 AI 知識庫</a>
+      <a data-page="settings">⚙️ 店家設定</a>
+    </nav>
+    <button class="btn ghost logout" id="logout">登出</button>
+  </aside>
+  <section id="page"></section>
+</div>
+
+<div id="modal" class="modal hidden"><div class="modal-box" id="modalBox"></div></div>
+<script src="admin.js"></script>
+</body>
+</html>

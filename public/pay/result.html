@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>付款結果</title>
+<link rel="stylesheet" href="/liff/style.css">
+</head>
+<body>
+<main style="padding-top:40px"><div class="card" style="text-align:center" id="box"></div></main>
+<script>
+const p = new URLSearchParams(location.search);
+const status = p.get('status');
+const orderNo = (p.get('orderNo') || '').replace(/[^\w-]/g, '');
+const M = {
+  success: ['✅', '付款成功', '感謝您的購買！付款明細已傳送到 LINE 聊天室。'],
+  cancel: ['⏸', '付款未完成', '您已取消付款。訂單會保留 20 分鐘，可在會員中心重新付款。'],
+  error: ['⚠️', '付款失敗', '付款未完成，請稍後在會員中心重新付款，或聯繫店家。'],
+};
+const [icon, title, desc] = M[status] || M.error;
+document.title = title;
+document.getElementById('box').innerHTML = `<div style="font-size:52px">${icon}</div><h2>${title}</h2>
+  ${orderNo ? `<p class="muted">訂單編號 ${orderNo}</p>` : ''}<p>${desc}</p>
+  <a class="btn" id="go" href="/liff/member.html?tab=orders">前往會員中心</a>`;
+fetch('/api/config').then(r => r.json()).then(c => {
+  if (c.liffId) document.getElementById('go').href = `https://liff.line.me/${c.liffId}/member.html?tab=orders`;
+});
+</script>
+</body>
+</html>

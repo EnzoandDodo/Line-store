@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>會員中心</title>
+<link rel="stylesheet" href="style.css">
+<script src="https://static.line-scdn.net/liff/edge/2/sdk.js" charset="utf-8"></script>
+<script src="common.js"></script>
+</head>
+<body>
+<header><h1>👤 會員中心</h1><span class="sub" id="storeName"></span></header>
+<div class="tabs">
+  <button data-tab="bookings" class="on">我的預約</button>
+  <button data-tab="orders">我的訂單</button>
+  <button data-tab="points">點數</button>
+  <button data-tab="profile">會員資料</button>
+</div>
+<main id="main"><div class="loading">載入中…</div></main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let data = null, tab = new URLSearchParams(location.search).get('tab') || 'bookings';
+
+function header() {
+  const m = data.member;
+  return `<div class="member-card">
+    <img src="${App.esc(m.picture_url || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22/>')}" alt="">
+    <div style="flex:1"><div style="font-weight:700;font-size:17px">${App.esc(m.name || m.display_name || '會員')}</div>
+      <div style="opacity:.85;font-size:13px">${App.esc(m.tier)}・會員編號 ${String(m.id).padStart(6, '0')}</div></div>
+    <div style="text-align:right"><div class="pts">${m.points}</div><div style="font-size:12px;opacity:.85">點數</div></div>
+  </div><div style="height:12px"></div>`;
+}
+
+function render() {
+  document.querySelectorAll('[data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
+  let html = header();
+  if (tab === 'bookings') {
+    html += `<div class="card"><div class="row"><h2>我的預約</h2><a class="btn sm" href="booking.html">＋ 新預約</a></div>
+      ${data.bookings.map(b => `<div class="list-item">
+        <div class="row"><b>${App.esc(b.service_name)}</b>${badge('booking', b.status)}</div>
+        <div class="muted">${b.date} ${b.start_time}–${b.end_time}・${App.esc(b.staff_name || '不指定')}</div>
+        ${b.note ? `<div class="muted">備註：${App.esc(b.note)}</div>` : ''}
+        ${b.status === 'awaiting_payment' ? `<button class="btn sm" data-paybooking="${b.id}" style="margin-top:6px">付訂金</button>` : ''}
+        ${b.can_cancel ? `<button class="btn sm ghost" data-cancel="${b.id}" style="margin-top:6px">取消預約</button>` : ''}
+      </div>`).join('') || '<div class="empty">尚無預約紀錄</div>'}</div>`;
+  } else if (tab === 'orders') {
+    html += `<div class="card"><div class="row"><h2>我的訂單</h2><a class="btn sm" href="shop.html">逛商城</a></div>
+      ${data.orders.map(o => `<div class="list-item">
+        <div class="row"><span class="muted">#${o.order_no}</span>${badge('order', o.status)}</div>
+        ${o.items.map(i => `<div class="row"><span>${App.esc(i.name)} × ${i.quantity}</span><span>${App.money(i.price * i.quantity)}</span></div>`).join('')}
+        <div class="row"><span class="muted">${o.created_at}・${o.type === 'booking_deposit' ? '預約訂金' : (o.delivery === 'delivery' ? '宅配' : '到店取貨')}</span><b class="price">${App.money(o.amount)}</b></div>
+        ${o.status === 'pending' ? `<div style="margin-top:6px"><button class="btn sm" data-pay="${o.id}">LINE Pay 付款</button> <button class="btn sm ghost" data-cancelorder="${o.id}">取消</button></div>` : ''}
+      </div>`).join('') || '<div class="empty">尚無訂單</div>'}</div>`;
+  } else if (tab === 'points') {
+    html += `<div class="card"><h2>點數紀錄</h2>
+      <p class="muted">每消費 NT$100 累積 1 點；累積 100 點升級銀卡、300 點升級 VIP 金卡。</p>
+      ${data.pointLogs.map(l => `<div class="row list-item"><div><div>${App.esc(l.reason || '')}</div><div class="muted">${l.created_at}</div></div>
+        <b style="color:${l.delta > 0 ? '#06C755' : '#e5484d'}">${l.delta > 0 ? '+' : ''}${l.delta}</b></div>`).join('') || '<div class="empty">尚無點數紀錄</div>'}</div>`;
+  } else {
+    const m = data.member;
+    html += `<div class="card"><h2>會員資料</h2>
+      <label>姓名</label><input id="name" value="${App.esc(m.name || '')}">
+      <label>手機</label><input id="phone" type="tel" value="${App.esc(m.phone || '')}">
+      <label>Email</label><input id="email" type="email" value="${App.esc(m.email || '')}">
+      <label>生日</label><input id="birthday" type="date" value="${App.esc(m.birthday || '')}">
+      <div style="height:14px"></div><button class="btn" id="save">儲存</button>
+      <p class="muted">加入日期：${m.created_at}</p></div>`;
+  }
+  $('main').innerHTML = html;
+
+  document.querySelectorAll('[data-cancel]').forEach(b => b.onclick = async () => {
+    if (!confirm('確定要取消這筆預約嗎？')) return;
+    try { await App.api(`/bookings/${b.dataset.cancel}/cancel`, { method: 'POST' }); App.toast('已取消預約'); load(); } catch (e) { App.toast(e.message); }
+  });
+  const pay = async (orderId) => {
+    try { const r = await App.api(`/orders/${orderId}/pay`, { method: 'POST' }); App.goPay(r.paymentUrl); } catch (e) { App.toast(e.message); load(); }
+  };
+  document.querySelectorAll('[data-pay]').forEach(b => b.onclick = () => pay(b.dataset.pay));
+  document.querySelectorAll('[data-paybooking]').forEach(b => b.onclick = () => {
+    const o = data.orders.find(x => x.booking_id == b.dataset.paybooking && x.status === 'pending');
+    o ? pay(o.id) : App.toast('付款期限已過，請重新預約');
+  });
+  document.querySelectorAll('[data-cancelorder]').forEach(b => b.onclick = async () => {
+    if (!confirm('確定取消此訂單？')) return;
+    try { await App.api(`/orders/${b.dataset.cancelorder}/cancel`, { method: 'POST' }); load(); } catch (e) { App.toast(e.message); }
+  });
+  if ($('save')) $('save').onclick = async () => {
+    try {
+      const r = await App.api('/me', { method: 'PUT', body: { name: $('name').value.trim(), phone: $('phone').value.trim(), email: $('email').value.trim(), birthday: $('birthday').value } });
+      data.member = r.member; App.toast('已儲存'); render();
+    } catch (e) { App.toast(e.message); }
+  };
+}
+
+async function load() { data = await App.api('/me'); render(); }
+
+document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { tab = b.dataset.tab; render(); });
+
+(async () => {
+  try {
+    await App.init();
+    $('storeName').textContent = App.config.store.store_name;
+    await load();
+  } catch (e) { $('main').innerHTML = `<div class="empty">${App.esc(e.message)}</div>`; }
+})();
+</script>
+</body>
+</html>

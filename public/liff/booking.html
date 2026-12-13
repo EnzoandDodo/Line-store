@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>線上預約</title>
+<link rel="stylesheet" href="style.css">
+<script src="https://static.line-scdn.net/liff/edge/2/sdk.js" charset="utf-8"></script>
+<script src="common.js"></script>
+</head>
+<body>
+<header><h1>📅 線上預約</h1><span class="sub" id="storeName"></span></header>
+<main id="main"><div class="loading">載入中…</div></main>
+<div class="bottom hidden" id="bottom"><div class="inner">
+  <div class="row muted" style="margin-bottom:8px"><span id="summary"></span><span id="sumPrice" class="price"></span></div>
+  <button class="btn" id="submit" disabled>確認預約</button>
+</div></div>
+
+<script>
+const S = { service: null, staffId: '', date: null, slot: null };
+let services = [], staff = [], me = null;
+const WD = ['日','一','二','三','四','五','六'];
+const $ = (id) => document.getElementById(id);
+
+function ymd(d) { return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; }
+
+function render() {
+  // 保留已輸入的聯絡資料
+  if ($('phone')) S.form = { name: $('name').value, phone: $('phone').value, note: $('note').value };
+  const f = S.form || { name: me?.name || me?.display_name || '', phone: me?.phone || '', note: '' };
+  const store = App.config.store;
+  const closed = String(store.closed_weekdays || '').split(',').filter(Boolean).map(Number);
+  const days = [];
+  for (let i = 0; i <= store.booking_days_ahead; i++) { const d = new Date(); d.setDate(d.getDate() + i); days.push(d); }
+
+  $('main').innerHTML = `
+    <div class="card"><h2><span class="step">1</span>選擇服務</h2><div class="options">
+      ${services.map(s => `<button class="opt ${S.service?.id===s.id?'sel':''}" data-svc="${s.id}">
+        <div class="row"><span class="t">${App.esc(s.name)}</span><span class="price">${App.money(s.price)}</span></div>
+        <div class="d">約 ${s.duration_min} 分鐘${s.deposit?`・需 LINE Pay 訂金 ${App.money(s.deposit)}`:''}${s.description?'・'+App.esc(s.description):''}</div>
+      </button>`).join('')}
+    </div></div>
+
+    <div class="card ${S.service?'':'hidden'}"><h2><span class="step">2</span>選擇設計師</h2><div class="options">
+      <button class="opt ${S.staffId===''?'sel':''}" data-staff=""><span class="t">不指定</span><div class="d">由店家安排有空的設計師</div></button>
+      ${staff.map(p => `<button class="opt ${String(S.staffId)===String(p.id)?'sel':''}" data-staff="${p.id}"><span class="t">${App.esc(p.name)}</span> <span class="muted">${App.esc(p.title||'')}</span></button>`).join('')}
+    </div></div>
+
+    <div class="card ${S.service?'':'hidden'}"><h2><span class="step">3</span>選擇日期</h2><div class="dates">
+      ${days.map(d => { const v = ymd(d); const off = closed.includes(d.getDay());
+        return `<button class="opt ${S.date===v?'sel':''} ${off?'off':''}" data-date="${v}"><div class="d">週${WD[d.getDay()]}</div><div class="t">${d.getMonth()+1}/${d.getDate()}</div>${off?'<div class="d">公休</div>':''}</button>`; }).join('')}
+    </div></div>
+
+    <div class="card ${S.date?'':'hidden'}"><h2><span class="step">4</span>選擇時段</h2><div id="slots" class="muted">載入中…</div></div>
+
+    <div class="card ${S.slot?'':'hidden'}"><h2><span class="step">5</span>聯絡資料</h2>
+      <label>姓名</label><input id="name" value="${App.esc(f.name)}">
+      <label>手機 *</label><input id="phone" type="tel" value="${App.esc(f.phone)}" placeholder="0912345678">
+      <label>備註</label><textarea id="note" rows="2" placeholder="例如：想剪短、染深棕色">${App.esc(f.note)}</textarea>
+    </div>`;
+
+  document.querySelectorAll('[data-svc]').forEach(b => b.onclick = () => { S.service = services.find(s => s.id == b.dataset.svc); S.slot = null; render(); });
+  document.querySelectorAll('[data-staff]').forEach(b => b.onclick = () => { S.staffId = b.dataset.staff; S.slot = null; render(); });
+  document.querySelectorAll('[data-date]').forEach(b => b.onclick = () => { S.date = b.dataset.date; S.slot = null; render(); });
+  if (S.date && S.service) loadSlots();
+  updateBottom();
+}
+
+async function loadSlots() {
+  const q = new URLSearchParams({ serviceId: S.service.id, date: S.date, staffId: S.staffId });
+  const { slots, reason } = await App.api(`/slots?${q}`);
+  const el = $('slots');
+  if (!slots.length) { el.innerHTML = `<div class="empty">${App.esc(reason || '這天已額滿')}，請選擇其他日期</div>`; return; }
+  el.className = 'grid-slots';
+  el.innerHTML = slots.map(s => `<button class="opt ${S.slot===s.start?'sel':''}" data-slot="${s.start}">${s.start}</button>`).join('');
+  el.querySelectorAll('[data-slot]').forEach(b => b.onclick = () => { S.slot = b.dataset.slot; render(); });
+}
+
+function updateBottom() {
+  const ready = S.service && S.date && S.slot;
+  $('bottom').classList.toggle('hidden', !S.service);
+  $('summary').textContent = S.service ? `${S.service.name}${S.date ? '・' + S.date : ''}${S.slot ? ' ' + S.slot : ''}` : '';
+  $('sumPrice').textContent = S.service ? App.money(S.service.price) : '';
+  $('submit').disabled = !ready;
+  $('submit').textContent = S.service?.deposit ? `前往 LINE Pay 付訂金 ${App.money(S.service.deposit)}` : '確認預約';
+}
+
+$('submit').onclick = async () => {
+  const phone = $('phone').value.trim();
+  if (!phone) return App.toast('請填寫手機號碼');
+  $('submit').disabled = true;
+  try {
+    const r = await App.api('/bookings', { method: 'POST', body: {
+      serviceId: S.service.id, staffId: S.staffId || null, date: S.date, startTime: S.slot,
+      name: $('name').value.trim(), phone, note: $('note').value.trim(),
+    }});
+    if (r.paymentUrl) {
+      App.toast(`前往 LINE Pay 付款，請於 ${r.paymentTimeoutMin} 分鐘內完成`);
+      setTimeout(() => App.goPay(r.paymentUrl), 800);
+      return;
+    }
+    const b = r.booking;
+    $('main').innerHTML = `<div class="card" style="text-align:center">
+      <div style="font-size:48px">✅</div><h2>預約成功</h2>
+      <p>${App.esc(b.service_name)}<br>${b.date} ${b.start_time}–${b.end_time}<br>設計師：${App.esc(b.staff_name || '不指定')}</p>
+      <p class="muted">確認通知已傳送至 LINE 聊天室</p>
+      <a class="btn" href="member.html">查看我的預約</a></div>`;
+    $('bottom').classList.add('hidden');
+  } catch (e) {
+    App.toast(e.message);
+    $('submit').disabled = false;
+    if (S.date) { S.slot = null; render(); }
+  }
+};
+
+(async () => {
+  try {
+    await App.init();
+    $('storeName').textContent = App.config.store.store_name;
+    [services, staff, { member: me }] = await Promise.all([App.api('/services'), App.api('/staff'), App.api('/me')]);
+    const pre = new URLSearchParams(location.search).get('service');
+    if (pre) S.service = services.find(s => s.id == pre) || null;
+    render();
+  } catch (e) { $('main').innerHTML = `<div class="empty">${App.esc(e.message)}</div>`; }
+})();
+</script>
+</body>
+</html>
