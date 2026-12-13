@@ -20,7 +20,7 @@ export function makeConfig(env, requestUrl) {
     ai: {
       apiKey: env.ANTHROPIC_API_KEY || '',
       model: env.AI_MODEL || 'claude-opus-5-5',
-      workersModel: env.WORKERS_AI_MODEL || '@cf/qwen/qwen3-30b-a3b-fp8',
+      workersModel: env.WORKERS_AI_MODEL || '@cf/mistralai/mistral-small-3.1-24b-instruct',
     },
     admin: {
       username: env.ADMIN_USERNAME || 'admin',
