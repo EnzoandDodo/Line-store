@@ -1,22 +1,21 @@
 // 文字 AI 客服（Claude API）
-const Anthropic = require('@anthropic-ai/sdk');
-const config = require('../config');
-const { db, getSettings } = require('../db');
-const booking = require('./booking');
-
-const client = config.ai.apiKey ? new Anthropic({ apiKey: config.ai.apiKey }) : null;
+import Anthropic from '@anthropic-ai/sdk';
+import { all, run, getSettings, twNow } from '../db.js';
+import * as booking from './booking.js';
 
 const HISTORY_LIMIT = 12; // 帶入最近幾則對話
 
 const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
 
 /** 店家知識（內容只在後台修改時才變動 → 可吃到 prompt cache） */
-function buildStoreKnowledge() {
-  const s = getSettings();
-  const services = db.prepare('SELECT * FROM services WHERE is_active = 1 ORDER BY sort, id').all();
-  const staff = db.prepare('SELECT * FROM staff WHERE is_active = 1 ORDER BY sort, id').all();
-  const products = db.prepare('SELECT * FROM products WHERE is_active = 1 ORDER BY sort, id').all();
-  const faqs = db.prepare('SELECT * FROM faqs ORDER BY sort, id').all();
+export async function buildStoreKnowledge(db) {
+  const [s, services, staff, products, faqs] = await Promise.all([
+    getSettings(db),
+    all(db, 'SELECT * FROM services WHERE is_active = 1 ORDER BY sort, id'),
+    all(db, 'SELECT * FROM staff WHERE is_active = 1 ORDER BY sort, id'),
+    all(db, 'SELECT * FROM products WHERE is_active = 1 ORDER BY sort, id'),
+    all(db, 'SELECT * FROM faqs ORDER BY sort, id'),
+  ]);
   const closed = String(s.closed_weekdays || '').split(',').filter(Boolean).map((d) => `週${WEEKDAYS[Number(d)]}`).join('、') || '無';
 
   return `你是「${s.store_name}」LINE 官方帳號的文字客服。
@@ -52,24 +51,28 @@ ${faqs.map((f) => `Q：${f.question}\nA：${f.answer}`).join('\n\n') || '（無�
 }
 
 /** 每位會員的即時資訊（放在快取斷點之後） */
-function buildMemberContext(member) {
-  const now = new Date();
-  const upcoming = booking.upcomingMemberBookings(member.id);
+export async function buildMemberContext(db, member) {
+  const now = twNow();
+  const upcoming = await booking.upcomingMemberBookings(db, member.id);
   return `# 目前對話的會員
-現在時間：${booking.todayStr(now)} 週${WEEKDAYS[now.getDay()]} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}
+現在時間：${booking.todayStr()} 週${WEEKDAYS[now.getUTCDay()]} ${String(now.getUTCHours()).padStart(2, '0')}:${String(now.getUTCMinutes()).padStart(2, '0')}
 稱呼：${member.name || member.display_name || '客人'}
 會員等級：${member.tier}，點數：${member.points}
 即將到來的預約：${upcoming.length ? upcoming.map((b) => `${b.date} ${b.start_time} ${b.service_name}（${b.staff_name || '不指定'}）${b.status === 'awaiting_payment' ? '［待付訂金］' : ''}`).join('；') : '無'}`;
 }
 
-function saveMessage(memberId, role, content) {
-  db.prepare('INSERT INTO chat_messages (member_id, role, content) VALUES (?, ?, ?)').run(memberId, role, content);
+export function saveMessage(db, memberId, role, content) {
+  return run(db, 'INSERT INTO chat_messages (member_id, role, content) VALUES (?, ?, ?)', memberId, role, content);
 }
 
 /** 將對話紀錄轉為 Claude messages（user / assistant 交替；真人客服回覆視為 assistant） */
-function loadHistory(memberId) {
-  const rows = db.prepare('SELECT role, content FROM chat_messages WHERE member_id = ? ORDER BY id DESC LIMIT ?')
-    .all(memberId, HISTORY_LIMIT).reverse();
+export async function loadHistory(db, memberId) {
+  const rows = (await all(db, 'SELECT role, content FROM chat_messages WHERE member_id = ? ORDER BY id DESC LIMIT ?', memberId, HISTORY_LIMIT)).reverse();
+  return mergeHistory(rows);
+}
+
+/** 對話紀錄（舊→新）轉為 user / assistant 交替的 messages */
+export function mergeHistory(rows) {
   const msgs = [];
   for (const r of rows) {
     const role = r.role === 'user' ? 'user' : 'assistant';
@@ -88,16 +91,19 @@ const FALLBACK_REPLY = '不好意思，這個問題我先幫您轉給店員，�
  * 回覆使用者文字訊息。會先寫入使用者訊息，再寫入 AI 回覆。
  * 回傳要傳給使用者的文字；AI 未啟用時回傳 null。
  */
-async function replyTo(member, userText) {
-  saveMessage(member.id, 'user', userText);
-  const settings = getSettings();
-  if (!client || settings.ai_enabled !== 'true' || member.ai_paused) return null;
+export async function replyTo(cx, member, userText) {
+  const { db, config } = cx;
+  await saveMessage(db, member.id, 'user', userText);
+  const settings = await getSettings(db);
+  if (!config.ai.apiKey || settings.ai_enabled !== 'true' || member.ai_paused) return null;
 
-  const messages = loadHistory(member.id);
+  const messages = await loadHistory(db, member.id);
   if (!messages.length) return null;
 
+  const client = new Anthropic({ apiKey: config.ai.apiKey });
   let replyText;
   try {
+    const [knowledge, memberContext] = await Promise.all([buildStoreKnowledge(db), buildMemberContext(db, member)]);
     const response = await client.beta.messages.create({
       model: config.ai.model,
       max_tokens: 2000,
@@ -105,8 +111,8 @@ async function replyTo(member, userText) {
       fallbacks: 'default',
       output_config: { effort: 'low' },
       system: [
-        { type: 'text', text: buildStoreKnowledge(), cache_control: { type: 'ephemeral' } },
-        { type: 'text', text: buildMemberContext(member) },
+        { type: 'text', text: knowledge, cache_control: { type: 'ephemeral' } },
+        { type: 'text', text: memberContext },
       ],
       messages,
     });
@@ -123,8 +129,6 @@ async function replyTo(member, userText) {
     replyText = '抱歉，客服系統暫時忙碌中，請稍後再試，或點選下方按鈕使用線上服務 🙏';
   }
 
-  saveMessage(member.id, 'assistant', replyText);
+  await saveMessage(db, member.id, 'assistant', replyText);
   return replyText;
 }
-
-module.exports = { replyTo, saveMessage, buildStoreKnowledge, buildMemberContext, loadHistory, enabled: () => Boolean(client) };

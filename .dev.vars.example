@@ -1,0 +1,11 @@
+# 本機開發用（npm run dev），複製為 .dev.vars
+DEV_MODE=true
+ADMIN_PASSWORD=change-me
+SESSION_SECRET=please-change-this-to-a-long-random-string
+# LINE_CHANNEL_SECRET=
+# LINE_CHANNEL_ACCESS_TOKEN=
+# LINE_LOGIN_CHANNEL_ID=
+# LIFF_ID=
+# LINEPAY_CHANNEL_ID=
+# LINEPAY_CHANNEL_SECRET=
+# ANTHROPIC_API_KEY=

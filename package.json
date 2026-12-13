@@ -2,10 +2,13 @@
   "name": "line-store",
   "version": "1.0.0",
   "description": "LINE 官方帳號：預約、購物、會員、AI 客服、後台、LINE Pay",
-  "main": "src/server.js",
+  "main": "src/index.js",
   "scripts": {
-    "start": "node src/server.js",
-    "dev": "node --watch src/server.js",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "db:create": "wrangler d1 create line-store",
+    "db:migrate": "wrangler d1 migrations apply line-store --remote",
+    "db:migrate:local": "wrangler d1 migrations apply line-store --local",
     "test": "node --test test/*.test.js",
     "richmenu": "node scripts/setup-richmenu.js"
   },
@@ -20,13 +23,13 @@
   "homepage": "https://github.com/EnzoandDodo/Line-store#readme",
   "dependencies": {
     "@anthropic-ai/sdk": "^1.20.0",
-    "@line/bot-sdk": "^11.5.0",
-    "better-sqlite3": "^13.2.0",
-    "cookie-parser": "^1.4.7",
-    "dotenv": "^18.0.10",
-    "express": "^5.3.0"
+    "hono": "^5.0.2"
   },
   "engines": {
     "node": ">=20"
-  }
+  },
+  "devDependencies": {
+    "wrangler": "^4.173.1"
+  },
+  "type": "module"
 }

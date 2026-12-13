@@ -1,38 +1,54 @@
-// 建立 LINE 聊天室下方的圖文選單並設為預設
-// 用法：npm run richmenu [圖片路徑]   （預設 assets/richmenu.jpg，2500x1686）
-const fs = require('fs');
-const path = require('path');
-const config = require('../src/config');
-const { client, blobClient } = require('../src/line/client');
-const { liffUrl } = require('../src/line/messages');
+// 建立 LINE 聊天室下方的圖文選單並設為預設（在自己電腦上執行一次即可）
+// 用法：
+//   LINE_CHANNEL_ACCESS_TOKEN=xxx LIFF_ID=xxx BASE_URL=https://line-store.xxx.workers.dev npm run richmenu [圖片路徑]
+// 圖片預設 assets/richmenu.jpg（2500x1686，1MB 以內）
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { liffUrl } from '../src/line/messages.js';
 
-(async () => {
-  if (!client) throw new Error('請先在 .env 設定 LINE_CHANNEL_SECRET 與 LINE_CHANNEL_ACCESS_TOKEN');
-  if (!config.line.liffId) console.warn('⚠ 未設定 LIFF_ID，選單會直接連到 BASE_URL 網頁（無法自動登入）');
+const here = path.dirname(fileURLToPath(import.meta.url));
+const token = process.env.LINE_CHANNEL_ACCESS_TOKEN;
+const config = { line: { liffId: process.env.LIFF_ID || '' }, baseUrl: (process.env.BASE_URL || '').replace(/\/$/, '') };
 
-  const W = 2500 / 3, H = 1686 / 2;
-  const area = (col, row, action) => ({ bounds: { x: Math.round(col * W), y: Math.round(row * H), width: Math.round(W), height: Math.round(H) }, action });
-  const { richMenuId } = await client.createRichMenu({
+async function line(url, init) {
+  const res = await fetch(url, { ...init, headers: { Authorization: `Bearer ${token}`, ...init.headers } });
+  const text = await res.text();
+  if (!res.ok) throw new Error(`${url} ${res.status}: ${text}`);
+  return text ? JSON.parse(text) : {};
+}
+
+if (!token) throw new Error('請設定 LINE_CHANNEL_ACCESS_TOKEN');
+if (!config.line.liffId && !config.baseUrl) throw new Error('請設定 LIFF_ID（建議）或 BASE_URL');
+
+const W = 2500 / 3;
+const H = 1686 / 2;
+const area = (col, row, action) => ({ bounds: { x: Math.round(col * W), y: Math.round(row * H), width: Math.round(W), height: Math.round(H) }, action });
+
+const { richMenuId } = await line('https://api.line.me/v2/bot/richmenu', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({
     size: { width: 2500, height: 1686 },
     selected: true,
     name: 'main-menu',
     chatBarText: '服務選單',
     areas: [
-      area(0, 0, { type: 'uri', label: '線上預約', uri: liffUrl('booking.html') }),
-      area(1, 0, { type: 'uri', label: '線上購物', uri: liffUrl('shop.html') }),
-      area(2, 0, { type: 'uri', label: '會員中心', uri: liffUrl('member.html') }),
-      area(0, 1, { type: 'uri', label: '我的訂單', uri: liffUrl('member.html?tab=orders') }),
+      area(0, 0, { type: 'uri', label: '線上預約', uri: liffUrl(config, 'booking.html') }),
+      area(1, 0, { type: 'uri', label: '線上購物', uri: liffUrl(config, 'shop.html') }),
+      area(2, 0, { type: 'uri', label: '會員中心', uri: liffUrl(config, 'member.html') }),
+      area(0, 1, { type: 'uri', label: '我的訂單', uri: liffUrl(config, 'member.html?tab=orders') }),
       area(1, 1, { type: 'message', label: '營業資訊', text: '營業資訊' }),
       area(2, 1, { type: 'message', label: 'AI 客服', text: '您好，我想詢問問題' }),
     ],
-  });
-
-  const img = process.argv[2] || path.join(__dirname, '..', 'assets', 'richmenu.jpg');
-  const type = img.endsWith('.png') ? 'image/png' : 'image/jpeg';
-  await blobClient.setRichMenuImage(richMenuId, new Blob([fs.readFileSync(img)], { type }));
-  await client.setDefaultRichMenu(richMenuId);
-  console.log(`✅ 圖文選單已建立並設為預設：${richMenuId}`);
-})().catch((err) => {
-  console.error('❌', err.message, err.body || '');
-  process.exit(1);
+  }),
 });
+
+const img = process.argv[2] || path.join(here, '..', 'assets', 'richmenu.jpg');
+await line(`https://api-data.line.me/v2/bot/richmenu/${richMenuId}/content`, {
+  method: 'POST',
+  headers: { 'Content-Type': img.endsWith('.png') ? 'image/png' : 'image/jpeg' },
+  body: fs.readFileSync(img),
+});
+await line(`https://api.line.me/v2/bot/user/all/richmenu/${richMenuId}`, { method: 'POST', headers: {} });
+console.log(`✅ 圖文選單已建立並設為預設：${richMenuId}`);

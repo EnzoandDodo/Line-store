@@ -1,28 +1,28 @@
 // LINE 訊息樣板（Flex Message / Quick Reply）
-const config = require('../config');
+// 每個函式的第一個參數 config 用來產生 LIFF 連結
 
-const liffUrl = (page) => (config.line.liffId
+export const liffUrl = (config, page) => (config.line.liffId
   ? `https://liff.line.me/${config.line.liffId}/${page}`
   : `${config.baseUrl}/liff/${page}`);
 
-const quickReply = {
+const quickReply = (config) => ({
   items: [
-    { type: 'action', action: { type: 'uri', label: '📅 線上預約', uri: liffUrl('booking.html') } },
-    { type: 'action', action: { type: 'uri', label: '🛍 線上購物', uri: liffUrl('shop.html') } },
-    { type: 'action', action: { type: 'uri', label: '👤 會員中心', uri: liffUrl('member.html') } },
+    { type: 'action', action: { type: 'uri', label: '📅 線上預約', uri: liffUrl(config, 'booking.html') } },
+    { type: 'action', action: { type: 'uri', label: '🛍 線上購物', uri: liffUrl(config, 'shop.html') } },
+    { type: 'action', action: { type: 'uri', label: '👤 會員中心', uri: liffUrl(config, 'member.html') } },
     { type: 'action', action: { type: 'message', label: '💬 營業資訊', text: '營業時間' } },
   ],
-};
+});
 
-function text(t, withQuickReply = true) {
+export function text(config, t, withQuickReply = true) {
   const msg = { type: 'text', text: String(t).slice(0, 5000) };
-  if (withQuickReply) msg.quickReply = quickReply;
+  if (withQuickReply) msg.quickReply = quickReply(config);
   return msg;
 }
 
-function menuCard(storeName) {
+export function menuCard(config, storeName) {
   const btn = (label, page, style = 'secondary') => ({
-    type: 'button', style, height: 'sm', action: { type: 'uri', label, uri: liffUrl(page) },
+    type: 'button', style, height: 'sm', action: { type: 'uri', label, uri: liffUrl(config, page) },
   });
   return {
     type: 'flex',
@@ -58,7 +58,7 @@ function row(label, value) {
   };
 }
 
-function receipt({ title, color = '#06C755', rows, buttonLabel, buttonPage }) {
+export function receipt(config, { title, color = '#06C755', rows, buttonLabel, buttonPage }) {
   const bubble = {
     type: 'bubble',
     header: {
@@ -70,14 +70,14 @@ function receipt({ title, color = '#06C755', rows, buttonLabel, buttonPage }) {
   if (buttonLabel) {
     bubble.footer = {
       type: 'box', layout: 'vertical',
-      contents: [{ type: 'button', style: 'link', action: { type: 'uri', label: buttonLabel, uri: liffUrl(buttonPage) } }],
+      contents: [{ type: 'button', style: 'link', action: { type: 'uri', label: buttonLabel, uri: liffUrl(config, buttonPage) } }],
     };
   }
   return { type: 'flex', altText: title, contents: bubble };
 }
 
-function bookingMessage(b, title = '預約成功 ✅', color = '#06C755') {
-  return receipt({
+export function bookingMessage(config, b, title = '預約成功 ✅', color = '#06C755') {
+  return receipt(config, {
     title, color,
     rows: [
       ['服務', b.service_name],
@@ -91,9 +91,9 @@ function bookingMessage(b, title = '預約成功 ✅', color = '#06C755') {
   });
 }
 
-function orderPaidMessage(o) {
+export function orderPaidMessage(config, o) {
   const items = o.items.map((i) => `${i.name} x${i.quantity}`).join('\n');
-  return receipt({
+  return receipt(config, {
     title: '付款成功 💳',
     rows: [
       ['訂單編號', o.order_no],
@@ -105,5 +105,3 @@ function orderPaidMessage(o) {
     buttonPage: 'member.html',
   });
 }
-
-module.exports = { text, menuCard, bookingMessage, orderPaidMessage, receipt, liffUrl, quickReply };

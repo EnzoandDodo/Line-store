@@ -1,50 +1,55 @@
 // 後台管理 API
-const express = require('express');
-const config = require('../config');
-const { db, getSettings, setSettings } = require('../db');
-const { requireAdmin, adminLogin, adminLogout } = require('../auth');
-const booking = require('../services/booking');
-const orders = require('../services/orders');
-const members = require('../services/members');
-const linepay = require('../services/linepay');
-const ai = require('../services/ai');
-const notify = require('../line/notify');
+import { Hono } from 'hono';
+import { all, first, run, stmt, getSettings, setSettings } from '../db.js';
+import { requireAdmin, adminLogin, adminLogout } from '../auth.js';
+import * as booking from '../services/booking.js';
+import * as orders from '../services/orders.js';
+import * as members from '../services/members.js';
+import * as linepay from '../services/linepay.js';
+import * as ai from '../services/ai.js';
+import * as notify from '../line/notify.js';
 
-const router = express.Router();
+const admin = new Hono();
+const body = (c) => c.req.json().catch(() => ({}));
 
-router.post('/login', adminLogin);
-router.post('/logout', adminLogout);
-router.use(requireAdmin);
+admin.post('/login', adminLogin);
+admin.post('/logout', adminLogout);
+admin.use('*', requireAdmin);
 
-router.get('/me', (req, res) => res.json({
-  username: req.admin,
-  status: {
-    line: config.lineEnabled, liff: Boolean(config.line.liffId), linePay: config.linePayEnabled,
-    linePaySandbox: config.linePay.sandbox, ai: ai.enabled(), devMode: config.devMode,
-  },
-}));
+admin.get('/me', (c) => {
+  const { config } = c.get('cx');
+  return c.json({
+    username: c.get('admin'),
+    status: {
+      line: config.lineEnabled, liff: Boolean(config.line.liffId && config.line.loginChannelId), linePay: config.linePayEnabled,
+      linePaySandbox: config.linePay.sandbox, ai: Boolean(config.ai.apiKey), devMode: config.devMode,
+    },
+  });
+});
 
 // ---------- 儀表板 ----------
-router.get('/dashboard', (req, res) => {
-  orders.expireStale();
+admin.get('/dashboard', async (c) => {
+  const { db } = c.get('cx');
+  await orders.expireStale(db);
   const today = booking.todayStr();
-  const one = (sql, ...p) => db.prepare(sql).get(...p);
-  res.json({
-    today,
-    todayBookings: one(`SELECT COUNT(*) c FROM bookings WHERE date = ? AND status = 'confirmed'`, today).c,
-    upcomingBookings: one(`SELECT COUNT(*) c FROM bookings WHERE date >= ? AND status = 'confirmed'`, today).c,
-    todayRevenue: one(`SELECT COALESCE(SUM(amount),0) s FROM orders WHERE status IN ('paid','shipped','completed') AND date(paid_at) = ?`, today).s,
-    monthRevenue: one(`SELECT COALESCE(SUM(amount),0) s FROM orders WHERE status IN ('paid','shipped','completed') AND substr(paid_at,1,7) = ?`, today.slice(0, 7)).s,
-    ordersToShip: one(`SELECT COUNT(*) c FROM orders WHERE status = 'paid' AND type = 'product'`).c,
-    members: one('SELECT COUNT(*) c FROM members').c,
-    newMembers7d: one(`SELECT COUNT(*) c FROM members WHERE created_at >= datetime('now','localtime','-7 days')`).c,
-    unansweredChats: one(`
-      SELECT COUNT(*) c FROM members m WHERE (
-        SELECT role FROM chat_messages WHERE member_id = m.id ORDER BY id DESC LIMIT 1) = 'user'`).c,
-    todayList: db.prepare(`
+  const PAID = "('paid','shipped','completed')";
+  const [r1, r2, r3, r4, r5, r6, r7, r8, todayList] = await Promise.all([
+    first(db, `SELECT COUNT(*) c FROM bookings WHERE date = ? AND status = 'confirmed'`, today),
+    first(db, `SELECT COUNT(*) c FROM bookings WHERE date >= ? AND status = 'confirmed'`, today),
+    first(db, `SELECT COALESCE(SUM(amount),0) s FROM orders WHERE status IN ${PAID} AND date(paid_at) = ?`, today),
+    first(db, `SELECT COALESCE(SUM(amount),0) s FROM orders WHERE status IN ${PAID} AND substr(paid_at,1,7) = ?`, today.slice(0, 7)),
+    first(db, `SELECT COUNT(*) c FROM orders WHERE status = 'paid' AND type = 'product'`),
+    first(db, 'SELECT COUNT(*) c FROM members'),
+    first(db, `SELECT COUNT(*) c FROM members WHERE created_at >= datetime('now','+8 hours','-7 days')`),
+    first(db, `SELECT COUNT(*) c FROM members m WHERE (SELECT role FROM chat_messages WHERE member_id = m.id ORDER BY id DESC LIMIT 1) = 'user'`),
+    all(db, `
       SELECT b.*, s.name service_name, st.name staff_name, COALESCE(m.name, m.display_name) member_name, m.phone member_phone
       FROM bookings b JOIN services s ON s.id=b.service_id LEFT JOIN staff st ON st.id=b.staff_id JOIN members m ON m.id=b.member_id
-      WHERE b.date = ? AND b.status IN ('confirmed','completed','no_show') ORDER BY b.start_time`).all(today),
+      WHERE b.date = ? AND b.status IN ('confirmed','completed','no_show') ORDER BY b.start_time`, today),
+  ]);
+  return c.json({
+    today, todayBookings: r1.c, upcomingBookings: r2.c, todayRevenue: r3.s, monthRevenue: r4.s,
+    ordersToShip: r5.c, members: r6.c, newMembers7d: r7.c, unansweredChats: r8.c, todayList,
   });
 });
 
@@ -57,42 +62,47 @@ const CRUD = {
 };
 const NUMERIC = new Set(['duration_min', 'price', 'deposit', 'is_active', 'sort', 'stock']);
 
-function pick(table, body) {
+function pick(table, b) {
   const out = {};
   for (const f of CRUD[table]) {
-    if (body[f] === undefined) continue;
-    out[f] = NUMERIC.has(f) ? Math.trunc(Number(body[f]) || 0) : String(body[f] ?? '').trim();
+    if (b[f] === undefined) continue;
+    out[f] = NUMERIC.has(f) ? Math.trunc(Number(b[f]) || 0) : String(b[f] ?? '').trim();
   }
+  if ('stock' in out) out.stock = Math.max(0, out.stock);
   return out;
 }
 
 for (const table of Object.keys(CRUD)) {
-  router.get(`/${table}`, (req, res) => res.json(db.prepare(`SELECT * FROM ${table} ORDER BY sort, id`).all()));
+  admin.get(`/${table}`, async (c) => c.json(await all(c.get('cx').db, `SELECT * FROM ${table} ORDER BY sort, id`)));
 
-  router.post(`/${table}`, (req, res) => {
-    const data = pick(table, req.body || {});
+  admin.post(`/${table}`, async (c) => {
+    const { db } = c.get('cx');
+    const data = pick(table, await body(c));
     const required = table === 'faqs' ? ['question', 'answer'] : ['name'];
-    if (required.some((f) => !data[f])) return res.status(400).json({ error: '請填寫必填欄位' });
+    if (required.some((f) => !data[f])) return c.json({ error: '請填寫必填欄位' }, 400);
     const cols = Object.keys(data);
-    const info = db.prepare(`INSERT INTO ${table} (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`).run(...cols.map((c) => data[c]));
-    res.json(db.prepare(`SELECT * FROM ${table} WHERE id = ?`).get(info.lastInsertRowid));
+    const res = await run(db, `INSERT INTO ${table} (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`, ...cols.map((k) => data[k]));
+    return c.json(await first(db, `SELECT * FROM ${table} WHERE id = ?`, res.meta.last_row_id));
   });
 
-  router.put(`/${table}/:id`, (req, res) => {
-    const data = pick(table, req.body || {});
+  admin.put(`/${table}/:id`, async (c) => {
+    const { db } = c.get('cx');
+    const data = pick(table, await body(c));
     const cols = Object.keys(data);
-    if (!cols.length) return res.status(400).json({ error: '沒有要更新的欄位' });
-    db.prepare(`UPDATE ${table} SET ${cols.map((c) => `${c} = ?`).join(',')} WHERE id = ?`).run(...cols.map((c) => data[c]), Number(req.params.id));
-    res.json(db.prepare(`SELECT * FROM ${table} WHERE id = ?`).get(Number(req.params.id)));
+    if (!cols.length) return c.json({ error: '沒有要更新的欄位' }, 400);
+    const id = Number(c.req.param('id'));
+    await run(db, `UPDATE ${table} SET ${cols.map((k) => `${k} = ?`).join(',')} WHERE id = ?`, ...cols.map((k) => data[k]), id);
+    return c.json(await first(db, `SELECT * FROM ${table} WHERE id = ?`, id));
   });
 
-  router.delete(`/${table}/:id`, (req, res) => {
+  admin.delete(`/${table}/:id`, async (c) => {
+    const { db } = c.get('cx');
     try {
-      db.prepare(`DELETE FROM ${table} WHERE id = ?`).run(Number(req.params.id));
-      res.json({ ok: true });
+      await run(db, `DELETE FROM ${table} WHERE id = ?`, Number(c.req.param('id')));
+      return c.json({ ok: true });
     } catch (err) {
-      if (String(err.code).startsWith('SQLITE_CONSTRAINT')) {
-        return res.status(400).json({ error: '已有預約或訂單使用此資料，無法刪除，請改為「停用」' });
+      if (/FOREIGN KEY|constraint/i.test(String(err.message))) {
+        return c.json({ error: '已有預約或訂單使用此資料，無法刪除，請改為「停用」' }, 400);
       }
       throw err;
     }
@@ -100,143 +110,154 @@ for (const table of Object.keys(CRUD)) {
 }
 
 // ---------- 預約管理 ----------
-router.get('/bookings', (req, res) => {
-  const { from = booking.todayStr(), to = '9999-12-31', status = '' } = req.query;
-  res.json(db.prepare(`
+admin.get('/bookings', async (c) => {
+  const { from = booking.todayStr(), to = '9999-12-31', status = '' } = c.req.query();
+  return c.json(await all(c.get('cx').db, `
     SELECT b.*, s.name service_name, st.name staff_name, COALESCE(m.name, m.display_name) member_name, m.phone member_phone
     FROM bookings b JOIN services s ON s.id=b.service_id LEFT JOIN staff st ON st.id=b.staff_id JOIN members m ON m.id=b.member_id
     WHERE b.date BETWEEN ? AND ? AND (? = '' OR b.status = ?)
-    ORDER BY b.date, b.start_time LIMIT 500`).all(from, to, status, status));
+    ORDER BY b.date, b.start_time LIMIT 500`, from, to || '9999-12-31', status, status));
 });
 
-router.put('/bookings/:id', (req, res) => {
-  const { status } = req.body || {};
-  if (!['confirmed', 'completed', 'cancelled', 'no_show'].includes(status)) return res.status(400).json({ error: '狀態錯誤' });
-  const before = booking.getBooking(Number(req.params.id));
-  if (!before) return res.status(404).json({ error: '找不到預約' });
-  const b = booking.setBookingStatus(before.id, status);
-  if (status === 'cancelled' && before.status !== 'cancelled') notify.bookingCancelled(b, true);
+admin.put('/bookings/:id', async (c) => {
+  const cx = c.get('cx');
+  const { db } = cx;
+  const { status } = await body(c);
+  if (!['confirmed', 'completed', 'cancelled', 'no_show'].includes(status)) return c.json({ error: '狀態錯誤' }, 400);
+  const before = await booking.getBooking(db, Number(c.req.param('id')));
+  if (!before) return c.json({ error: '找不到預約' }, 404);
+  const b = await booking.setBookingStatus(db, before.id, status);
+  if (status === 'cancelled' && before.status !== 'cancelled') notify.bookingCancelled(cx, b, true);
   if (status === 'completed' && before.status !== 'completed') {
-    const pts = members.pointsForAmount(b.service_price);
-    if (pts > 0) members.addPoints(b.member_id, pts, `完成服務：${b.service_name}`);
+    const pts = await members.pointsForAmount(db, b.service_price);
+    if (pts > 0) await members.addPoints(db, b.member_id, pts, `完成服務：${b.service_name}`);
   }
-  res.json(b);
+  return c.json(b);
 });
 
 // ---------- 訂單管理 ----------
-router.get('/orders', (req, res) => {
-  orders.expireStale();
-  const { status = '' } = req.query;
-  const rows = db.prepare(`
+admin.get('/orders', async (c) => {
+  const { db } = c.get('cx');
+  await orders.expireStale(db);
+  const status = c.req.query('status') || '';
+  const rows = await all(db, `
     SELECT o.*, COALESCE(m.name, m.display_name) member_name FROM orders o JOIN members m ON m.id=o.member_id
-    WHERE (? = '' OR o.status = ?) ORDER BY o.id DESC LIMIT 300`).all(status, status);
-  const items = db.prepare('SELECT * FROM order_items WHERE order_id = ?');
-  res.json(rows.map((o) => ({ ...o, items: items.all(o.id) })));
+    WHERE (? = '' OR o.status = ?) ORDER BY o.id DESC LIMIT 300`, status, status);
+  return c.json(await orders.attachItems(db, rows));
 });
 
-router.put('/orders/:id', (req, res) => {
-  const { status } = req.body || {};
-  const order = orders.getOrder(Number(req.params.id));
-  if (!order) return res.status(404).json({ error: '找不到訂單' });
+admin.put('/orders/:id', async (c) => {
+  const cx = c.get('cx');
+  const { status } = await body(c);
+  const order = await orders.getOrder(cx.db, Number(c.req.param('id')));
+  if (!order) return c.json({ error: '找不到訂單' }, 404);
   const allowed = { paid: ['shipped', 'completed'], shipped: ['completed'], pending: ['cancelled'] };
-  if (!(allowed[order.status] || []).includes(status)) return res.status(400).json({ error: `無法從 ${order.status} 改為 ${status}` });
-  const updated = status === 'cancelled' ? orders.cancelOrder(order.id, '店家取消') : orders.setOrderStatus(order.id, status);
-  if (status === 'shipped') notify.orderShipped(updated);
-  res.json(updated);
+  if (!(allowed[order.status] || []).includes(status)) return c.json({ error: `無法從 ${order.status} 改為 ${status}` }, 400);
+  const updated = status === 'cancelled' ? await orders.cancelOrder(cx.db, order.id, '店家取消') : await orders.setOrderStatus(cx.db, order.id, status);
+  if (status === 'shipped') notify.orderShipped(cx, updated);
+  return c.json(updated);
 });
 
-router.post('/orders/:id/refund', async (req, res) => {
-  const order = orders.getOrder(Number(req.params.id));
-  if (!order) return res.status(404).json({ error: '找不到訂單' });
-  if (!['paid', 'shipped', 'completed'].includes(order.status)) return res.status(400).json({ error: '此訂單無法退款' });
+admin.post('/orders/:id/refund', async (c) => {
+  const cx = c.get('cx');
+  const { db, config } = cx;
+  const order = await orders.getOrder(db, Number(c.req.param('id')));
+  if (!order) return c.json({ error: '找不到訂單' }, 404);
+  if (!['paid', 'shipped', 'completed'].includes(order.status)) return c.json({ error: '此訂單無法退款' }, 400);
   if (config.linePayEnabled && order.transaction_id && !order.transaction_id.startsWith('MOCK')) {
     try {
-      await linepay.refundPayment(order.transaction_id);
+      await linepay.refundPayment(config, order.transaction_id);
     } catch (err) {
-      return res.status(502).json({ error: err.message });
+      return c.json({ error: err.message }, 502);
     }
   }
-  db.transaction(() => {
-    orders.setOrderStatus(order.id, 'refunded');
-    const pts = members.pointsForAmount(order.amount);
-    if (pts > 0) members.addPoints(order.member_id, -pts, `訂單 ${order.order_no} 退款`);
-    if (order.booking_id) booking.setBookingStatus(order.booking_id, 'cancelled');
-    for (const it of order.items) {
-      if (it.product_id) db.prepare('UPDATE products SET stock = stock + ? WHERE id = ?').run(it.quantity, it.product_id);
-    }
-  })();
-  const updated = orders.getOrder(order.id);
-  notify.text(updated.line_user_id, `💰 訂單 ${updated.order_no} 已退款 NT$${updated.amount}，款項將退回您的 LINE Pay。`);
-  res.json(updated);
+  const res = await run(db, `UPDATE orders SET status = 'refunded' WHERE id = ? AND status IN ('paid','shipped','completed')`, order.id);
+  if (res.meta.changes === 1) {
+    const follow = order.items.filter((it) => it.product_id).map((it) => stmt(db, 'UPDATE products SET stock = stock + ? WHERE id = ?', it.quantity, it.product_id));
+    if (order.booking_id) follow.push(stmt(db, `UPDATE bookings SET status = 'cancelled' WHERE id = ?`, order.booking_id));
+    const pts = await members.pointsForAmount(db, order.amount);
+    if (pts > 0) follow.push(...members.pointStatements(db, order.member_id, -pts, `訂單 ${order.order_no} 退款`));
+    if (follow.length) await db.batch(follow);
+  }
+  const updated = await orders.getOrder(db, order.id);
+  notify.text(cx, updated.line_user_id, `💰 訂單 ${updated.order_no} 已退款 NT$${updated.amount}，款項將退回您的 LINE Pay。`);
+  return c.json(updated);
 });
 
 // ---------- 會員管理 ----------
-router.get('/members', (req, res) => {
-  const q = `%${req.query.q || ''}%`;
-  res.json(db.prepare(`
+admin.get('/members', async (c) => {
+  const q = `%${c.req.query('q') || ''}%`;
+  return c.json(await all(c.get('cx').db, `
     SELECT m.*, (SELECT COUNT(*) FROM bookings WHERE member_id=m.id AND status IN ('confirmed','completed')) booking_count,
       (SELECT COALESCE(SUM(amount),0) FROM orders WHERE member_id=m.id AND status IN ('paid','shipped','completed')) total_spent
     FROM members m
-    WHERE m.display_name LIKE ? OR m.name LIKE ? OR m.phone LIKE ?
-    ORDER BY m.id DESC LIMIT 300`).all(q, q, q));
+    WHERE COALESCE(m.display_name,'') LIKE ? OR COALESCE(m.name,'') LIKE ? OR COALESCE(m.phone,'') LIKE ?
+    ORDER BY m.id DESC LIMIT 300`, q, q, q));
 });
 
-router.put('/members/:id', (req, res) => {
-  const m = members.getMember(Number(req.params.id));
-  if (!m) return res.status(404).json({ error: '找不到會員' });
-  const { name, phone, email, birthday, note, tier } = req.body || {};
-  db.prepare('UPDATE members SET name=?, phone=?, email=?, birthday=?, note=?, tier=COALESCE(?, tier) WHERE id=?')
-    .run(name ?? m.name, phone ?? m.phone, email ?? m.email, birthday ?? m.birthday, note ?? m.note, tier || null, m.id);
-  res.json(members.getMember(m.id));
+admin.put('/members/:id', async (c) => {
+  const { db } = c.get('cx');
+  const m = await members.getMember(db, Number(c.req.param('id')));
+  if (!m) return c.json({ error: '找不到會員' }, 404);
+  const { name, phone, email, birthday, note, tier } = await body(c);
+  await run(db, 'UPDATE members SET name=?, phone=?, email=?, birthday=?, note=?, tier=COALESCE(?, tier) WHERE id=?',
+    name ?? m.name, phone ?? m.phone, email ?? m.email, birthday ?? m.birthday, note ?? m.note, tier || null, m.id);
+  return c.json(await members.getMember(db, m.id));
 });
 
-router.post('/members/:id/points', (req, res) => {
-  const delta = Math.trunc(Number(req.body?.delta));
-  if (!delta) return res.status(400).json({ error: '請輸入點數' });
-  members.addPoints(Number(req.params.id), delta, req.body?.reason || '後台調整');
-  res.json(members.getMember(Number(req.params.id)));
+admin.post('/members/:id/points', async (c) => {
+  const { db } = c.get('cx');
+  const b = await body(c);
+  const delta = Math.trunc(Number(b.delta));
+  if (!delta) return c.json({ error: '請輸入點數' }, 400);
+  await members.addPoints(db, Number(c.req.param('id')), delta, b.reason || '後台調整');
+  return c.json(await members.getMember(db, Number(c.req.param('id'))));
 });
 
 // ---------- 客服對話 ----------
-router.get('/chats', (req, res) => {
-  res.json(db.prepare(`
-    SELECT m.id member_id, COALESCE(m.name, m.display_name) member_name, m.picture_url, m.ai_paused,
-      c.content last_message, c.role last_role, c.created_at last_at
-    FROM members m JOIN chat_messages c ON c.id = (SELECT MAX(id) FROM chat_messages WHERE member_id = m.id)
-    ORDER BY c.id DESC LIMIT 200`).all());
-});
+admin.get('/chats', async (c) => c.json(await all(c.get('cx').db, `
+  SELECT m.id member_id, COALESCE(m.name, m.display_name) member_name, m.picture_url, m.ai_paused,
+    c.content last_message, c.role last_role, c.created_at last_at
+  FROM members m JOIN chat_messages c ON c.id = (SELECT MAX(id) FROM chat_messages WHERE member_id = m.id)
+  ORDER BY c.id DESC LIMIT 200`)));
 
-router.get('/chats/:memberId', (req, res) => {
-  res.json({
-    member: members.getMember(Number(req.params.memberId)),
-    messages: db.prepare('SELECT * FROM chat_messages WHERE member_id = ? ORDER BY id DESC LIMIT 200').all(Number(req.params.memberId)).reverse(),
+admin.get('/chats/:memberId', async (c) => {
+  const { db } = c.get('cx');
+  const id = Number(c.req.param('memberId'));
+  return c.json({
+    member: await members.getMember(db, id),
+    messages: (await all(db, 'SELECT * FROM chat_messages WHERE member_id = ? ORDER BY id DESC LIMIT 200', id)).reverse(),
   });
 });
 
 // 真人客服回覆（LINE push）
-router.post('/chats/:memberId', async (req, res) => {
-  const m = members.getMember(Number(req.params.memberId));
-  const text = String(req.body?.text || '').trim();
-  if (!m || !text) return res.status(400).json({ error: '請輸入訊息' });
-  ai.saveMessage(m.id, 'staff', text);
-  await notify.text(m.line_user_id, text);
-  res.json({ ok: true });
+admin.post('/chats/:memberId', async (c) => {
+  const cx = c.get('cx');
+  const m = await members.getMember(cx.db, Number(c.req.param('memberId')));
+  const text = String((await body(c)).text || '').trim();
+  if (!m || !text) return c.json({ error: '請輸入訊息' }, 400);
+  await ai.saveMessage(cx.db, m.id, 'staff', text);
+  notify.text(cx, m.line_user_id, text);
+  return c.json({ ok: true });
 });
 
 // 切換 AI 自動回覆（真人接手）
-router.put('/chats/:memberId/ai', (req, res) => {
-  db.prepare('UPDATE members SET ai_paused = ? WHERE id = ?').run(req.body?.paused ? 1 : 0, Number(req.params.memberId));
-  res.json(members.getMember(Number(req.params.memberId)));
+admin.put('/chats/:memberId/ai', async (c) => {
+  const { db } = c.get('cx');
+  const id = Number(c.req.param('memberId'));
+  await run(db, 'UPDATE members SET ai_paused = ? WHERE id = ?', (await body(c)).paused ? 1 : 0, id);
+  return c.json(await members.getMember(db, id));
 });
 
 // 檢視 AI 客服目前使用的店家知識
-router.get('/ai/prompt', (req, res) => res.json({ prompt: ai.buildStoreKnowledge() }));
+admin.get('/ai/prompt', async (c) => c.json({ prompt: await ai.buildStoreKnowledge(c.get('cx').db) }));
 
 // ---------- 店家設定 ----------
-router.get('/settings', (req, res) => res.json(getSettings()));
-router.put('/settings', (req, res) => {
-  setSettings(req.body || {});
-  res.json(getSettings());
+admin.get('/settings', async (c) => c.json(await getSettings(c.get('cx').db)));
+admin.put('/settings', async (c) => {
+  const { db } = c.get('cx');
+  await setSettings(db, await body(c));
+  return c.json(await getSettings(db));
 });
 
-module.exports = router;
+export default admin;

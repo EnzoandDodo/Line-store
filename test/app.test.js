@@ -1,28 +1,40 @@
-// 端對端測試：開發模式（假會員 + 模擬 LINE Pay），不需要任何 LINE / Claude 憑證
-const { test, before, after } = require('node:test');
-const assert = require('node:assert');
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
+// 端對端測試：用 wrangler dev 在本機跑 Worker + 本機 D1
+// 開發模式（假會員 + 模擬 LINE Pay），不需要任何 LINE / Claude / Cloudflare 憑證
+import { test, before, after } from 'node:test';
+import assert from 'node:assert';
+import fs from 'node:fs';
+import crypto from 'node:crypto';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn, execFileSync } from 'node:child_process';
+import { parseKeepingBigIds } from '../src/services/linepay.js';
+import { mergeHistory } from '../src/services/ai.js';
+import { validateSignature } from '../src/line/api.js';
+import { dateStatus } from '../src/services/booking.js';
+import { DEFAULT_SETTINGS } from '../src/db.js';
 
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'line-store-'));
-Object.assign(process.env, {
-  DB_PATH: path.join(tmp, 'test.db'), DEV_MODE: 'true', ADMIN_USERNAME: 'admin', ADMIN_PASSWORD: 'pw',
-  LINE_CHANNEL_SECRET: '', LINE_CHANNEL_ACCESS_TOKEN: '', LINE_LOGIN_CHANNEL_ID: '', LIFF_ID: '',
-  LINEPAY_CHANNEL_ID: '', LINEPAY_CHANNEL_SECRET: '', ANTHROPIC_API_KEY: '',
-});
-
-const app = require('../src/app');
-let server, base, cookie = '';
+const PORT = 8787 + Math.floor(Math.random() * 1000);
+const base = `http://127.0.0.1:${PORT}`;
+const persist = fs.mkdtempSync(path.join(os.tmpdir(), 'line-store-'));
+const env = { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1' };
+let proc;
+let cookie = '';
 
 before(async () => {
-  server = app.listen(0);
-  await new Promise((r) => server.once('listening', r));
-  base = `http://127.0.0.1:${server.address().port}`;
-  process.env.BASE_URL = base;
-  require('../src/config').baseUrl = base;
+  execFileSync('npx', ['wrangler', 'd1', 'migrations', 'apply', 'line-store', '--local', '--persist-to', persist], { env, stdio: 'ignore' });
+  const vars = { DEV_MODE: 'true', ADMIN_PASSWORD: 'pw', SESSION_SECRET: 'test-secret' };
+  proc = spawn('npx', ['wrangler', 'dev', '--port', String(PORT), '--ip', '127.0.0.1', '--persist-to', persist,
+    ...Object.entries(vars).flatMap(([k, v]) => ['--var', `${k}:${v}`])], { env, stdio: 'ignore', detached: true });
+  for (let i = 0; i < 120; i++) {
+    try { if ((await fetch(`${base}/healthz`)).ok) return; } catch { /* 尚未啟動 */ }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  throw new Error('wrangler dev 未啟動');
 });
-after(() => { server.close(); fs.rmSync(tmp, { recursive: true, force: true }); });
+
+after(() => {
+  try { process.kill(-proc.pid); } catch { /* ignore */ }
+});
 
 async function call(p, { method = 'GET', body, user = 'alice', admin = false, redirect = 'follow' } = {}) {
   const headers = { 'Content-Type': 'application/json' };
@@ -34,51 +46,59 @@ async function call(p, { method = 'GET', body, user = 'alice', admin = false, re
   return { status: res.status, data, res };
 }
 
+// 台灣時間的日期，跳過週一（預設公休）
 function nextOpenDate(skip = 1) {
-  const closed = [1]; // 預設週一公休
-  const d = new Date();
-  d.setDate(d.getDate() + skip);
-  while (closed.includes(d.getDay())) d.setDate(d.getDate() + 1);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const d = new Date(Date.now() + 8 * 3600 * 1000);
+  d.setUTCDate(d.getUTCDate() + skip);
+  while (d.getUTCDay() === 1) d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().slice(0, 10);
 }
+const pathOf = (url) => { const u = new URL(url); return u.pathname + u.search; };
 
-test('公開 API：設定、服務、商品', async () => {
+test('公開 API 與靜態頁', async () => {
   const c = await call('/api/config');
   assert.equal(c.data.devMode, true);
-  const s = await call('/api/services');
-  assert.ok(s.data.length >= 5);
-  const p = await call('/api/products');
-  assert.ok(p.data.length >= 5);
+  assert.ok((await call('/api/services')).data.length >= 5);
+  assert.ok((await call('/api/products')).data.length >= 5);
+  const page = await call('/liff/booking.html');
+  assert.match(page.data, /線上預約/);
+  const adm = await fetch(`${base}/`, { redirect: 'manual' });
+  assert.equal(adm.headers.get('location'), '/admin/');
 });
 
 test('會員需登入', async () => {
-  const r = await call('/api/me', { user: null });
-  assert.equal(r.status, 401);
-  const ok = await call('/api/me');
-  assert.equal(ok.data.member.line_user_id, 'dev-alice');
+  assert.equal((await call('/api/me', { user: null })).status, 401);
+  assert.equal((await call('/api/me')).data.member.line_user_id, 'dev-alice');
 });
 
 test('預約：無訂金服務直接成功，且同設計師同時段不可重複預約', async () => {
   const date = nextOpenDate(2);
   const slots = await call(`/api/slots?serviceId=1&date=${date}&staffId=1`);
-  assert.ok(slots.data.slots.length > 0);
+  assert.ok(slots.data.slots.length > 0, JSON.stringify(slots.data));
   const start = slots.data.slots[0].start;
   const r = await call('/api/bookings', { method: 'POST', body: { serviceId: 1, staffId: 1, date, startTime: start, phone: '0912345678' } });
   assert.equal(r.status, 200, JSON.stringify(r.data));
   assert.equal(r.data.booking.status, 'confirmed');
   const dup = await call('/api/bookings', { method: 'POST', user: 'bob', body: { serviceId: 1, staffId: 1, date, startTime: start, phone: '0911111111' } });
   assert.equal(dup.status, 409);
-  const after = await call(`/api/slots?serviceId=1&date=${date}&staffId=1`);
-  assert.ok(!after.data.slots.find((s) => s.start === start));
+  const later = await call(`/api/slots?serviceId=1&date=${date}&staffId=1`);
+  assert.ok(!later.data.slots.find((s) => s.start === start));
 });
 
-test('預約：公休日不可預約', async () => {
-  const d = new Date(); d.setDate(d.getDate() + 1);
-  while (d.getDay() !== 1) d.setDate(d.getDate() + 1);
-  const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  const r = await call(`/api/slots?serviceId=1&date=${date}`);
-  assert.equal(r.data.slots.length, 0);
-  assert.match(r.data.reason, /公休/);
+test('預約：同時搶同一時段只有一人成功', async () => {
+  const date = nextOpenDate(4);
+  const { data } = await call(`/api/slots?serviceId=4&date=${date}&staffId=2`);
+  const start = data.slots[0].start;
+  const results = await Promise.all(['p1', 'p2', 'p3'].map((u) =>
+    call('/api/bookings', { method: 'POST', user: u, body: { serviceId: 4, staffId: 2, date, startTime: start, phone: '0900000000' } })));
+  assert.equal(results.filter((r) => r.status === 200).length, 1);
+});
+
+test('預約：公休日不可預約', () => {
+  const d = new Date(Date.now() + 8 * 3600 * 1000);
+  d.setUTCDate(d.getUTCDate() + 1);
+  while (d.getUTCDay() !== 1) d.setUTCDate(d.getUTCDate() + 1);
+  assert.match(dateStatus(d.toISOString().slice(0, 10), DEFAULT_SETTINGS).reason, /公休/);
 });
 
 test('預約訂金：導向 LINE Pay（模擬）→ 付款後預約確認、發點數', async () => {
@@ -87,31 +107,33 @@ test('預約訂金：導向 LINE Pay（模擬）→ 付款後預約確認、發�
   const r = await call('/api/bookings', { method: 'POST', body: { serviceId: 2, date, startTime: slots.data.slots[0].start, phone: '0912345678' } });
   assert.equal(r.data.booking.status, 'awaiting_payment');
   assert.match(r.data.paymentUrl.web, /\/pay\/mock\?orderNo=/);
-  const pay = await call(new URL(r.data.paymentUrl.web).pathname + new URL(r.data.paymentUrl.web).search, { redirect: 'manual' });
+  const pay = await call(pathOf(r.data.paymentUrl.web), { redirect: 'manual' });
   assert.equal(pay.status, 302);
   assert.match(pay.res.headers.get('location'), /status=success/);
+  await call(pathOf(r.data.paymentUrl.web), { redirect: 'manual' }); // 重複回呼不會重複發點
   const me = await call('/api/me');
-  const b = me.data.bookings.find((x) => x.id === r.data.booking.id);
-  assert.equal(b.status, 'confirmed');
+  assert.equal(me.data.bookings.find((x) => x.id === r.data.booking.id).status, 'confirmed');
   assert.equal(me.data.member.points, 5); // 訂金 500 / 100
 });
 
 test('購物：扣庫存、運費、付款後加點數；取消未付款訂單回補庫存', async () => {
-  const before = (await call('/api/products')).data.find((p) => p.id === 1).stock;
+  const stock = async () => (await call('/api/products')).data.find((p) => p.id === 1).stock;
+  const before0 = await stock();
   const r = await call('/api/orders', { method: 'POST', user: 'carol', body: {
     items: [{ productId: 1, quantity: 2 }], delivery: 'delivery', recipient: 'Carol', phone: '0922222222', address: '台北市',
   } });
   assert.equal(r.status, 200, JSON.stringify(r.data));
   assert.equal(r.data.order.amount, 680 * 2 + 80);
-  assert.equal((await call('/api/products')).data.find((p) => p.id === 1).stock, before - 2);
-  await call(new URL(r.data.paymentUrl.web).pathname + new URL(r.data.paymentUrl.web).search, { redirect: 'manual' });
+  assert.equal(await stock(), before0 - 2);
+  await call(pathOf(r.data.paymentUrl.web), { redirect: 'manual' });
   const me = await call('/api/me', { user: 'carol' });
   assert.equal(me.data.orders[0].status, 'paid');
   assert.equal(me.data.member.points, 14);
 
   const r2 = await call('/api/orders', { method: 'POST', user: 'carol', body: { items: [{ productId: 1, quantity: 1 }] } });
+  assert.equal(await stock(), before0 - 3);
   await call(`/api/orders/${r2.data.order.id}/cancel`, { method: 'POST', user: 'carol' });
-  assert.equal((await call('/api/products')).data.find((p) => p.id === 1).stock, before - 2);
+  assert.equal(await stock(), before0 - 2);
 });
 
 test('購物：超過庫存會被拒絕', async () => {
@@ -122,47 +144,45 @@ test('購物：超過庫存會被拒絕', async () => {
 
 test('後台：需登入、登入後可看儀表板與管理', async () => {
   assert.equal((await call('/api/admin/dashboard', { user: null })).status, 401);
-  const bad = await call('/api/admin/login', { method: 'POST', user: null, body: { username: 'admin', password: 'x' } });
-  assert.equal(bad.status, 401);
+  assert.equal((await call('/api/admin/login', { method: 'POST', user: null, body: { username: 'admin', password: 'x' } })).status, 401);
   const ok = await call('/api/admin/login', { method: 'POST', user: null, body: { username: 'admin', password: 'pw' } });
   assert.equal(ok.status, 200);
   cookie = ok.res.headers.get('set-cookie').split(';')[0];
+  const opt = { admin: true, user: null };
 
-  const d = await call('/api/admin/dashboard', { admin: true, user: null });
-  assert.ok(d.data.members >= 2);
-  const orders = await call('/api/admin/orders?status=paid', { admin: true, user: null });
-  assert.ok(orders.data.length >= 2);
-  const prod = await call('/api/admin/products', { method: 'POST', admin: true, user: null, body: { name: '新商品', price: 100, stock: 3 } });
+  const d = await call('/api/admin/dashboard', opt);
+  assert.ok(d.data.members >= 2, JSON.stringify(d.data));
+  const paid = await call('/api/admin/orders?status=paid', opt);
+  assert.ok(paid.data.length >= 2);
+  const prod = await call('/api/admin/products', { ...opt, method: 'POST', body: { name: '新商品', price: 100, stock: 3 } });
   assert.equal(prod.data.name, '新商品');
-  const refund = await call(`/api/admin/orders/${orders.data[0].id}/refund`, { method: 'POST', admin: true, user: null });
+  const refund = await call(`/api/admin/orders/${paid.data[0].id}/refund`, { ...opt, method: 'POST' });
   assert.equal(refund.data.status, 'refunded');
-  const s = await call('/api/admin/settings', { method: 'PUT', admin: true, user: null, body: { store_name: '測試沙龍', evil_key: 'x' } });
+  const s = await call('/api/admin/settings', { ...opt, method: 'PUT', body: { store_name: '測試沙龍', evil_key: 'x' } });
   assert.equal(s.data.store_name, '測試沙龍');
   assert.equal(s.data.evil_key, undefined);
-});
-
-test('LINE Pay：簽章與 transactionId 大數字解析', () => {
-  const { parseKeepingBigIds } = require('../src/services/linepay');
-  const info = parseKeepingBigIds('{"returnCode":"0000","info":{"transactionId":2023042201206549310}}');
-  assert.equal(info.info.transactionId, '2023042201206549310');
-});
-
-test('AI 客服：對話紀錄整理為 user/assistant 交替', () => {
-  const ai = require('../src/services/ai');
-  const members = require('../src/services/members');
-  const m = members.upsertMember({ lineUserId: 'dev-ai' });
-  ai.saveMessage(m.id, 'assistant', '歡迎');
-  ai.saveMessage(m.id, 'user', '你好');
-  ai.saveMessage(m.id, 'user', '請問營業時間');
-  ai.saveMessage(m.id, 'staff', '10 點到 20 點');
-  ai.saveMessage(m.id, 'user', '謝謝');
-  const h = ai.loadHistory(m.id);
-  assert.deepEqual(h.map((x) => x.role), ['user', 'assistant', 'user']);
-  assert.equal(h[0].content, '你好\n請問營業時間');
-  assert.match(ai.buildStoreKnowledge(), /設計剪髮/);
+  const del = await call('/api/admin/services/1', { ...opt, method: 'DELETE' });
+  assert.equal(del.status, 400); // 已有預約，不可刪除
+  const prompt = await call('/api/admin/ai/prompt', opt);
+  assert.match(prompt.data.prompt, /測試沙龍/);
 });
 
 test('Webhook：未設定 LINE 時回 503', async () => {
-  const r = await call('/webhook', { method: 'POST', body: {} });
-  assert.equal(r.status, 503);
+  assert.equal((await call('/webhook', { method: 'POST', body: {} })).status, 503);
+});
+
+test('LINE Pay transactionId 大數字解析、LINE 簽章驗證', () => {
+  assert.equal(parseKeepingBigIds('{"info":{"transactionId":2023042201206549310}}').info.transactionId, '2023042201206549310');
+  const sig = crypto.createHmac('sha256', 'secret').update('{"events":[]}').digest('base64');
+  assert.equal(validateSignature('{"events":[]}', 'secret', sig), true);
+  assert.equal(validateSignature('{"events":[]}', 'secret', 'bad'), false);
+});
+
+test('AI 客服：對話紀錄整理為 user/assistant 交替', () => {
+  const h = mergeHistory([
+    { role: 'assistant', content: '歡迎' }, { role: 'user', content: '你好' }, { role: 'user', content: '請問營業時間' },
+    { role: 'staff', content: '10 點到 20 點' }, { role: 'user', content: '謝謝' },
+  ]);
+  assert.deepEqual(h.map((x) => x.role), ['user', 'assistant', 'user']);
+  assert.equal(h[0].content, '你好\n請問營業時間');
 });
