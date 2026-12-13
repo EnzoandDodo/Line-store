@@ -15,57 +15,74 @@
 
 ---
 
-## 快速開始（本機試用，不需任何 LINE 帳號）
+## 架構
+
+部署在 **Cloudflare Workers**（免主機、全球 CDN）：
+
+- Worker（`src/index.js`，Hono）：API、LINE webhook、LINE Pay 回呼
+- **D1**：SQLite 資料庫（會員、預約、訂單…）
+- Static Assets：`public/` 的 LIFF 頁、後台、付款結果頁
+- Cron Trigger：每 5 分鐘清除逾時未付款訂單
+
+## 本機開發（不需任何帳號）
 
 ```bash
 npm install
-cp .env.example .env      # DEV_MODE=true 即可試用
-npm start
+cp .dev.vars.example .dev.vars   # DEV_MODE=true 即可試用
+npm run db:migrate:local         # 建立本機資料庫與範例資料
+npm run dev                      # http://localhost:8787
 ```
 
-- 後台：http://localhost:3000/admin/ （帳密為 `.env` 的 `ADMIN_USERNAME` / `ADMIN_PASSWORD`）
-- 預約：http://localhost:3000/liff/booking.html
-- 購物：http://localhost:3000/liff/shop.html
-- 會員：http://localhost:3000/liff/member.html （網址加 `?dev=名字` 可模擬不同會員）
+- 後台：http://localhost:8787/admin/ （帳號 `admin`，密碼為 `.dev.vars` 的 `ADMIN_PASSWORD`）
+- 預約／購物／會員：`/liff/booking.html`、`/liff/shop.html`、`/liff/member.html`（網址加 `?dev=名字` 可模擬不同會員）
 
-開發模式下會使用「假會員」與「模擬付款」。執行測試：`npm test`。
+開發模式下使用「假會員」與「模擬付款」；設定 LINE Login 後假會員自動停用，設定 LINE Pay 後模擬付款自動停用。
+執行測試：`npm test`（會自動以 wrangler dev 啟動本機 Worker）。
 
 ---
 
-## 正式上線步驟
+## 部署到 Cloudflare
 
-### 1. 部署伺服器
-需要一個 **HTTPS 公開網址**（例如 Render、Railway、Fly.io、GCP Cloud Run 或自己的 VPS）。
-Node.js 20 以上。資料存在 `data/store.db`（SQLite），請確認該資料夾是永久磁碟並定期備份。
-把網址填入 `.env` 的 `BASE_URL`，並設定 `DEV_MODE=false`。
+### 1. 建立資料庫並部署
+```bash
+npx wrangler login
+npm run db:create          # 把輸出的 database_id 填進 wrangler.toml
+npm run db:migrate         # 建立正式資料表與範例資料
+npx wrangler secret put ADMIN_PASSWORD
+npx wrangler secret put SESSION_SECRET   # 一段長的隨機字串
+npm run deploy             # 網址：https://line-store.<你的子網域>.workers.dev
+```
+之後下方各項金鑰都用 `npx wrangler secret put 名稱` 設定（或在 Cloudflare 後台 → Workers → line-store → Settings → Variables）。
+非機密設定（`LIFF_ID`、`LINE_LOGIN_CHANNEL_ID`、`LINEPAY_CHANNEL_ID`、`DEV_MODE`…）寫在 `wrangler.toml` 的 `[vars]`。
+**正式上線前請把 `DEV_MODE` 改為 `"false"` 再部署。**
 
 ### 2. LINE Messaging API（聊天機器人）
 1. 到 [LINE Developers](https://developers.line.biz/console/) 建立 Provider，選擇你的官方帳號對應的 **Messaging API channel**。
-2. 取得 **Channel secret**、發行 **Channel access token (long-lived)** → 填入 `LINE_CHANNEL_SECRET`、`LINE_CHANNEL_ACCESS_TOKEN`。
+2. 取得 **Channel secret**、發行 **Channel access token (long-lived)** → 設為 secret `LINE_CHANNEL_SECRET`、`LINE_CHANNEL_ACCESS_TOKEN`。
 3. Webhook URL 設為 `https://你的網址/webhook`，開啟「Use webhook」。
 4. 到 [LINE Official Account Manager](https://manager.line.biz/) → 回應設定：**關閉「自動回應訊息」**、開啟 Webhook（否則官方預設回覆會和 AI 客服重複）。
 
 ### 3. LINE Login + LIFF（會員登入、預約／購物頁）
-1. 在同一個 Provider 建立 **LINE Login channel**，Channel ID 填入 `LINE_LOGIN_CHANNEL_ID`。
+1. 在同一個 Provider 建立 **LINE Login channel**，Channel ID 填入 `wrangler.toml` 的 `LINE_LOGIN_CHANNEL_ID`。
 2. 在該 channel 的 LIFF 頁籤新增 LIFF app：
    - Size：`Full`
    - Endpoint URL：`https://你的網址/liff/`
    - Scopes：勾選 `openid`、`profile`
    - Bot link feature：`On (Aggressive)`（引導加入官方帳號好友）
-3. 取得 LIFF ID 填入 `LIFF_ID`。
+3. 取得 LIFF ID 填入 `wrangler.toml` 的 `LIFF_ID`。
 4. 將 LINE Login channel 設為 **Published**。
 
 ### 4. LINE Pay
 1. 申請 [LINE Pay 商家](https://pay.line.me/tw/center/main)（測試可先申請 [Sandbox](https://pay.line.me/tw/developers/techsupport/sandbox/creation)）。
-2. 商家中心 → 管理付款連結 → 管理連結金鑰，取得 Channel ID / Channel Secret Key → 填入 `LINEPAY_CHANNEL_ID`、`LINEPAY_CHANNEL_SECRET`。
+2. 商家中心 → 管理付款連結 → 管理連結金鑰，取得 Channel ID / Channel Secret Key → `LINEPAY_CHANNEL_ID` 填入 `wrangler.toml`，`LINEPAY_CHANNEL_SECRET` 設為 secret。
 3. 測試用 `LINEPAY_SANDBOX=true`，正式收款改為 `false`。
-4. 若商家中心有設定 IP 白名單，請加入伺服器的對外 IP。
+4. Cloudflare Workers 沒有固定對外 IP，請勿在 LINE Pay 商家中心啟用 IP 白名單（或改用 Cloudflare 的固定 IP 方案）。
 
 付款流程：建立訂單 → 呼叫 LINE Pay Request API → 使用者在 LINE Pay 付款 → LINE Pay 導回 `/pay/linepay/confirm` → 伺服器呼叫 Confirm API → 訂單改為已付款、加點數、推播收據。
 未付款訂單保留 20 分鐘，逾時自動取消並釋放庫存／預約時段。
 
 ### 5. AI 客服（Claude）
-到 [Claude Console](https://platform.claude.com/) 建立 API key，填入 `ANTHROPIC_API_KEY`。
+到 [Claude Console](https://platform.claude.com/) 建立 API key，設為 secret `ANTHROPIC_API_KEY`。
 預設模型為 `claude-opus-5-5`（可用 `AI_MODEL` 更換），使用 `effort: low` 讓回覆快速，店家資料使用 prompt cache 降低成本；遇到模型拒答時會自動改用備援模型（server-side fallback）。
 
 AI 只根據以下資料回答，不會亂編價格或承諾：
@@ -75,10 +92,10 @@ AI 只根據以下資料回答，不會亂編價格或承諾：
 
 資料以外的問題，AI 會請客人等待專人回覆；店員可在後台「客服對話」看到並以店員身分回覆，或勾選「真人接手」讓 AI 暫停。
 
-### 6. 圖文選單
+### 6. 圖文選單（在自己電腦執行一次）
 ```bash
-npm run richmenu                 # 使用 assets/richmenu.jpg
-npm run richmenu -- my-menu.png  # 使用自己的圖（2500×1686，1MB 以內）
+LINE_CHANNEL_ACCESS_TOKEN=xxx LIFF_ID=xxx npm run richmenu                  # 使用 assets/richmenu.jpg
+LINE_CHANNEL_ACCESS_TOKEN=xxx LIFF_ID=xxx npm run richmenu -- my-menu.png   # 自己的圖（2500×1686，1MB 內）
 ```
 選單版位（3×2）：線上預約／線上購物／會員中心／我的訂單／營業資訊／AI 客服。
 
@@ -103,23 +120,20 @@ npm run richmenu -- my-menu.png  # 使用自己的圖（2500×1686，1MB 以內�
 
 ```
 src/
-  server.js            啟動入口
-  app.js               Express 路由組裝
-  config.js            讀取 .env
-  db.js                SQLite 資料表與店家設定
-  seed.js              首次啟動的範例資料（美髮沙龍）
+  index.js             Worker 進入點（路由、Cron）
+  config.js            讀取環境變數 / secrets
+  db.js                D1 輔助函式、店家設定、台灣時間
   auth.js              LIFF ID Token 驗證、後台登入
-  line/                webhook、訊息樣板、推播通知
+  line/                webhook、LINE API、訊息樣板、推播通知
   services/            預約、訂單、會員、LINE Pay、AI 客服
   routes/              api（LIFF 前端）、admin（後台）、pay（LINE Pay 回呼）
-public/
-  liff/                預約、購物、會員中心頁
-  admin/               後台
-  pay/result.html      付款結果頁
+migrations/            D1 資料表與範例資料
+public/                LIFF 頁、後台、付款結果頁（Static Assets）
 scripts/setup-richmenu.js  建立圖文選單
-test/                  端對端測試
+test/                  端對端測試（wrangler dev + 本機 D1）
 ```
 
 ## 安全提醒
-- 正式環境務必 `DEV_MODE=false`，並設定強密碼的 `ADMIN_PASSWORD` 與長隨機字串 `SESSION_SECRET`。
-- `.env` 與 `data/` 不要上傳到 Git（已列在 `.gitignore`）。
+- 正式環境務必 `DEV_MODE = "false"`，並設定強密碼的 `ADMIN_PASSWORD` 與長隨機字串 `SESSION_SECRET`。
+- 機密一律用 `wrangler secret put`，不要寫進 `wrangler.toml`；`.dev.vars` 不要上傳到 Git（已列在 `.gitignore`）。
+- D1 可用 `npx wrangler d1 export line-store --remote --output backup.sql` 備份。
