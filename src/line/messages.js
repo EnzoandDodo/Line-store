@@ -1,9 +1,12 @@
 // LINE 訊息樣板（Flex Message）
 // 每個函式的第一個參數 config 用來產生 LIFF 連結
 
-export const liffUrl = (config, page) => (config.line.liffId
-  ? `https://liff.line.me/${config.line.liffId}/${page}`
-  : `${config.baseUrl}/liff/${page}`);
+export const liffUrl = (config, page) => {
+  if (page === 'booking.html' && config.bookingUrl) return config.bookingUrl; // 線上預約改連外部網站
+  return config.line.liffId
+    ? `https://liff.line.me/${config.line.liffId}/${page}`
+    : `${config.baseUrl}/liff/${page}`;
+};
 
 // 不附快速回覆按鈕：聊天室下方已有圖文選單
 export function text(config, t) {

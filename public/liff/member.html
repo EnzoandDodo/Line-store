@@ -36,7 +36,7 @@ function render() {
   document.querySelectorAll('[data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
   let html = header();
   if (tab === 'bookings') {
-    html += `<div class="card"><div class="row"><h2>我的預約</h2><a class="btn sm" href="booking.html">＋ 新預約</a></div>
+    html += `<div class="card"><div class="row"><h2>我的預約</h2><a class="btn sm" href="${App.config.bookingUrl || 'booking.html'}">＋ 新預約</a></div>
       ${data.bookings.map(b => `<div class="list-item">
         <div class="row"><b>${App.esc(b.service_name)}</b>${badge('booking', b.status)}</div>
         <div class="muted">${b.date} ${b.start_time}–${b.end_time}・${App.esc(b.staff_name || '不指定')}</div>

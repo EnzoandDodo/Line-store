@@ -23,6 +23,7 @@ api.get('/config', async (c) => {
   const { config, db } = c.get('cx');
   return c.json({
     liffId: config.line.liffId,
+    bookingUrl: config.bookingUrl,
     devMode: config.devMode && !config.line.loginChannelId,
     today: booking.todayStr(),
     store: publicSettings(await getSettings(db)),

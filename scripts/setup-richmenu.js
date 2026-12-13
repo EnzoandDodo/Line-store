@@ -1,6 +1,6 @@
 // 建立 LINE 聊天室下方的圖文選單並設為預設（在自己電腦上執行一次即可）
 // 用法：
-//   LINE_CHANNEL_ACCESS_TOKEN=xxx LIFF_ID=xxx BASE_URL=https://line-store.xxx.workers.dev npm run richmenu [圖片路徑]
+//   LINE_CHANNEL_ACCESS_TOKEN=xxx LIFF_ID=xxx BOOKING_URL=（選填，外部預約網址） BASE_URL=https://line-store.xxx.workers.dev npm run richmenu [圖片路徑]
 // 圖片預設 assets/richmenu.jpg（2500x1686，1MB 以內）
 import fs from 'node:fs';
 import path from 'node:path';
@@ -9,7 +9,7 @@ import { liffUrl } from '../src/line/messages.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const token = process.env.LINE_CHANNEL_ACCESS_TOKEN;
-const config = { line: { liffId: process.env.LIFF_ID || '' }, baseUrl: (process.env.BASE_URL || '').replace(/\/$/, '') };
+const config = { line: { liffId: process.env.LIFF_ID || '' }, bookingUrl: process.env.BOOKING_URL || '', baseUrl: (process.env.BASE_URL || '').replace(/\/$/, '') };
 
 async function line(url, init) {
   const res = await fetch(url, { ...init, headers: { Authorization: `Bearer ${token}`, ...init.headers } });

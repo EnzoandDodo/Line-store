@@ -26,7 +26,7 @@ fs.writeFileSync(testConfig, fs.readFileSync('wrangler.toml', 'utf8').replace(/\
 
 before(async () => {
   execFileSync('npx', ['wrangler', 'd1', 'migrations', 'apply', 'line-store', '--local', '--persist-to', persist, '-c', testConfig], { env, stdio: 'ignore' });
-  const vars = { DEV_MODE: 'true', ADMIN_PASSWORD: 'pw', SESSION_SECRET: 'test-secret', LINE_LOGIN_CHANNEL_ID: '', LIFF_ID: '' };
+  const vars = { DEV_MODE: 'true', ADMIN_PASSWORD: 'pw', SESSION_SECRET: 'test-secret', LINE_LOGIN_CHANNEL_ID: '', LIFF_ID: '', BOOKING_URL: '' };
   proc = spawn('npx', ['wrangler', 'dev', '-c', testConfig, '--port', String(PORT), '--ip', '127.0.0.1', '--persist-to', persist,
     ...Object.entries(vars).flatMap(([k, v]) => ['--var', `${k}:${v}`])], { env, stdio: 'ignore', detached: true });
   for (let i = 0; i < 120; i++) {

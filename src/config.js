@@ -26,6 +26,7 @@ export function makeConfig(env, requestUrl) {
       groqKey: env.GROQ_API_KEY || '',
       groqModel: env.GROQ_MODEL || 'openai/gpt-oss-120b',
     },
+    bookingUrl: env.BOOKING_URL || '', // 有設定時，「線上預約」改連到這個網址
     admin: {
       username: env.ADMIN_USERNAME || 'admin',
       password: env.ADMIN_PASSWORD || '',
