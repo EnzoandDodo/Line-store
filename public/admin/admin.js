@@ -66,11 +66,11 @@ pages.dashboard = async () => {
     </div>
     <div class="card"><h3 style="margin-top:0">今日預約</h3>${bookingTable(d.todayList)}</div>
     <div class="card"><h3 style="margin-top:0">系統狀態</h3><div class="status-list">
-      ${chk(st.line, 'LINE Messaging API', '設定 LINE_CHANNEL_SECRET / ACCESS_TOKEN')}
+      ${chk(st.line, 'LINE Messaging API', 'wrangler secret put LINE_CHANNEL_SECRET / LINE_CHANNEL_ACCESS_TOKEN')}
       ${chk(st.liff, 'LIFF（預約／購物／會員頁）', '設定 LIFF_ID 與 LINE_LOGIN_CHANNEL_ID')}
-      ${chk(st.linePay, `LINE Pay ${st.linePay ? (st.linePaySandbox ? '(Sandbox 測試)' : '(正式)') : ''}`, st.devMode ? '目前使用模擬付款' : '設定 LINEPAY_CHANNEL_ID / SECRET')}
-      ${chk(st.ai, 'AI 客服（Claude）', '設定 ANTHROPIC_API_KEY')}
-      ${st.devMode ? '<div>⚠️ DEV_MODE 開啟中<div class="muted">正式上線前請在 .env 設 DEV_MODE=false</div></div>' : ''}
+      ${chk(st.linePay, `LINE Pay ${st.linePay ? (st.linePaySandbox ? '(Sandbox 測試)' : '(正式)') : ''}`, st.devMode ? '目前使用模擬付款' : '設定 LINEPAY_CHANNEL_ID / LINEPAY_CHANNEL_SECRET')}
+      ${chk(st.ai, 'AI 客服（Claude）', 'wrangler secret put ANTHROPIC_API_KEY')}
+      ${st.devMode ? '<div>⚠️ DEV_MODE 開啟中<div class="muted">正式上線前請在 wrangler.toml 設 DEV_MODE = "false" 後重新部署</div></div>' : ''}
     </div></div>`;
   bindBookingActions(pages.dashboard);
 };

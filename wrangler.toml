@@ -1,5 +1,6 @@
 name = "line-store"
 main = "src/index.js"
+account_id = "83b74ddc0fd048ad4b588a36745df024"
 compatibility_date = "2026-12-01"
 compatibility_flags = ["nodejs_compat"]
 
@@ -13,7 +14,7 @@ run_worker_first = ["/api/*", "/webhook", "/pay/linepay/*", "/pay/mock", "/"]
 [[d1_databases]]
 binding = "DB"
 database_name = "line-store"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "63b2d990-110e-4ab9-8646-3a3b326cbb34"
 migrations_dir = "migrations"
 
 # 每 5 分鐘清除逾時未付款訂單
