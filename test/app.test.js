@@ -241,6 +241,8 @@ test('AI 客服：會員資料包含購物訂單與 D.STUDIO 預約', async () =
   const db = { prepare: (sql) => ({ bind: () => ({ all: async () => ({ results: /FROM orders/.test(sql)
     ? [{ order_no: 'A001', amount: 680, status: 'shipped', delivery: 'delivery', created_at: '2026-12-10 10:00:00', items: '護髮油 x1' }] : [] }) }) }) };
   const ctx = await buildMemberContext(db, { id: 1, line_user_id: 'U1', display_name: '小美', tier: '一般', points: 0 }, studio);
-  assert.match(ctx, /2099-01-05 12:00 睫毛管理、修眉（D\.STUDIO 線上預約，已確認）/);
-  assert.match(ctx, /A001（2026-12-10）護髮油 x1，NT\$680，已出貨，宅配/);
+  assert.match(ctx, /- 1\/5（週一） 12:00 睫毛管理、修眉（D\.STUDIO），狀態：已確認/);
+  assert.match(ctx, /- 訂單 A001（2026-12-10 下單）護髮油 x1，NT\$680，狀態：已出貨，宅配/);
+  const empty = await buildMemberContext(db, { id: 1, line_user_id: '', tier: '一般', points: 0 }, null);
+  assert.match(empty, /這位客人目前沒有即將到來的預約/);
 });

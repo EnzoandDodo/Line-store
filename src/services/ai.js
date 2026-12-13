@@ -27,7 +27,8 @@ ${s.ai_extra_prompt}
 - 只根據下方「店家資料」回答。資料中沒有的資訊（例如個別價格例外、醫療建議、不在清單上的服務）不要自行編造，請說明會由專人回覆，或請客人致電 ${s.store_phone}。
 - 你不能直接幫客人預約、下單、取消或退款。需要時請引導客人點選聊天室下方的按鈕：「線上預約」「線上購物」「會員中心」。
 - 若客人情緒激動、要求真人或涉及客訴退款，請道歉並說明已通知專人，稍後會由店員回覆。
-- 客人問自己的預約或訂單狀態時，直接根據下方「目前對話的會員」的資料回答；資料寫「無」就告訴客人目前查不到紀錄，並請客人到「會員中心」查看，或說明下單時使用的 LINE 帳號是否相同。不要說你無法查詢。
+- 客人問「訂單」「預約」「我的單」的狀態時：客人說的「訂單」通常是指預約。請同時查看下方「目前對話的會員」裡的「預約」和「購物訂單」，有預約就先逐筆列出日期時間、項目與狀態，再補充購物訂單（如果有）。兩者都沒有，才說目前查不到紀錄並請客人點選下方「我的訂單」查看。
+- 不要說你無法查詢，也不要提到「系統」「資料」或引用資料裡的標題文字。
 
 # 店家資料
 店名：${s.store_name}
@@ -75,6 +76,9 @@ export async function dstudioBookings(dstudioDb, lineUserId) {
   }
 }
 
+const mdw = (date) => `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}（週${WEEKDAYS[new Date(`${date}T00:00:00Z`).getUTCDay()]}）`;
+const listBlock = (title, lines, empty) => `## ${title}\n${lines.length ? lines.map((l) => `- ${l}`).join('\n') : empty}`;
+
 /** 每位會員的即時資訊（放在快取斷點之後） */
 export async function buildMemberContext(db, member, dstudioDb) {
   const now = twNow();
@@ -87,11 +91,12 @@ export async function buildMemberContext(db, member, dstudioDb) {
 現在時間：${booking.todayStr()} 週${WEEKDAYS[now.getUTCDay()]} ${String(now.getUTCHours()).padStart(2, '0')}:${String(now.getUTCMinutes()).padStart(2, '0')}
 稱呼：${member.name || member.display_name || '客人'}
 會員等級：${member.tier}，點數：${member.points}
-即將到來的預約：${[
-    ...upcoming.map((b) => `${b.date} ${b.start_time} ${b.service_name}（${b.staff_name || '不指定'}）${b.status === 'awaiting_payment' ? '［待付訂金］' : ''}`),
-    ...studio.map((b) => `${b.date} ${b.time} ${b.items}（D.STUDIO 線上預約，${DSTUDIO_STATUS[b.status] || b.status}）`),
-  ].join('；') || '無'}
-最近的購物訂單：${orders.length ? orders.map((o) => `${o.order_no}（${o.created_at.slice(0, 10)}）${o.items || ''}，NT$${o.amount}，${ORDER_STATUS[o.status] || o.status}${o.delivery === 'pickup' ? '，到店取貨' : '，宅配'}`).join('；') : '無'}`;
+${listBlock('預約（即將到來）', [
+    ...upcoming.map((b) => `${mdw(b.date)} ${b.start_time} ${b.service_name}（設計師：${b.staff_name || '不指定'}），狀態：${b.status === 'awaiting_payment' ? '待付訂金' : '已確認'}`),
+    ...studio.map((b) => `${mdw(b.date)} ${b.time} ${b.items}（D.STUDIO），狀態：${DSTUDIO_STATUS[b.status] || b.status}`),
+  ], '這位客人目前沒有即將到來的預約。')}
+${listBlock('購物訂單（最近 5 筆）', orders.map((o) => `訂單 ${o.order_no}（${o.created_at.slice(0, 10)} 下單）${o.items || ''}，NT$${o.amount}，狀態：${ORDER_STATUS[o.status] || o.status}，${o.delivery === 'pickup' ? '到店取貨' : '宅配'}`),
+    '這位客人沒有購物訂單。')}`;
 }
 
 export function saveMessage(db, memberId, role, content) {
