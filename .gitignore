@@ -4,3 +4,4 @@ data/*.db
 data/*.db-*
 .dev.vars
 .wrangler/
+.wrangler-test.toml

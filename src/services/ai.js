@@ -87,25 +87,20 @@ export function mergeHistory(rows) {
 
 const FALLBACK_REPLY = '不好意思，這個問題我先幫您轉給店員，稍後會由專人回覆您 🙏';
 
-/**
- * 回覆使用者文字訊息。會先寫入使用者訊息，再寫入 AI 回覆。
- * 回傳要傳給使用者的文字；AI 未啟用時回傳 null。
- */
-export async function replyTo(cx, member, userText) {
-  const { db, config } = cx;
-  await saveMessage(db, member.id, 'user', userText);
-  const settings = await getSettings(db);
-  if (!config.ai.apiKey || settings.ai_enabled !== 'true' || member.ai_paused) return null;
+const BUSY_REPLY = '抱歉，客服系統暫時忙碌中，請稍後再試，或點選下方按鈕使用線上服務 🙏';
 
-  const messages = await loadHistory(db, member.id);
-  if (!messages.length) return null;
+/** 目前使用的 AI：有 ANTHROPIC_API_KEY 用 Claude，否則用 Cloudflare Workers AI（免費額度） */
+export function aiProvider(cx) {
+  if (cx.config.ai.apiKey) return { name: 'claude', model: cx.config.ai.model };
+  if (cx.env?.AI) return { name: 'workers-ai', model: cx.config.ai.workersModel };
+  return null;
+}
 
-  const client = new Anthropic({ apiKey: config.ai.apiKey });
-  let replyText;
+async function generateWithClaude(cx, knowledge, memberContext, messages) {
+  const client = new Anthropic({ apiKey: cx.config.ai.apiKey });
   try {
-    const [knowledge, memberContext] = await Promise.all([buildStoreKnowledge(db), buildMemberContext(db, member)]);
     const response = await client.beta.messages.create({
-      model: config.ai.model,
+      model: cx.config.ai.model,
       max_tokens: 2000,
       betas: ['server-side-fallback-2026-07-01'],
       fallbacks: 'default',
@@ -116,19 +111,68 @@ export async function replyTo(cx, member, userText) {
       ],
       messages,
     });
-    if (response.stop_reason === 'refusal') {
-      replyText = FALLBACK_REPLY;
-    } else {
-      replyText = response.content.filter((b) => b.type === 'text').map((b) => b.text).join('').trim() || FALLBACK_REPLY;
-    }
+    if (response.stop_reason === 'refusal') return FALLBACK_REPLY;
+    return response.content.filter((b) => b.type === 'text').map((b) => b.text).join('').trim() || FALLBACK_REPLY;
   } catch (err) {
     if (err instanceof Anthropic.RateLimitError) console.error('[AI] rate limited');
     else if (err instanceof Anthropic.AuthenticationError) console.error('[AI] invalid ANTHROPIC_API_KEY');
     else if (err instanceof Anthropic.APIError) console.error(`[AI] API error ${err.status}: ${err.message}`);
     else console.error('[AI] error', err);
-    replyText = '抱歉，客服系統暫時忙碌中，請稍後再試，或點選下方按鈕使用線上服務 🙏';
+    throw err;
   }
+}
 
+/** 清掉模型可能輸出的思考過程與 Markdown 符號（LINE 只顯示純文字） */
+export function cleanReply(text) {
+  return String(text || '')
+    .replace(/<think>[\s\S]*?<\/think>/g, '')
+    .replace(/^[\s\S]*<\/think>/, '')
+    .replace(/\*\*(.+?)\*\*/g, '$1')
+    .replace(/^#{1,6}\s+/gm, '')
+    .trim();
+}
+
+async function generateWithWorkersAI(cx, knowledge, memberContext, messages) {
+  const result = await cx.env.AI.run(cx.config.ai.workersModel, {
+    messages: [{ role: 'system', content: `${knowledge}\n\n${memberContext}\n\n請一律使用繁體中文回答。` }, ...messages],
+    max_tokens: 800,
+    temperature: 0.3,
+  });
+  const text = typeof result?.response === 'string' ? result.response
+    : result?.choices?.[0]?.message?.content ?? (typeof result === 'string' ? result : '');
+  return cleanReply(text) || FALLBACK_REPLY;
+}
+
+/** 產生回覆文字（不寫入對話紀錄） */
+export async function generate(cx, member, messages) {
+  const provider = aiProvider(cx);
+  if (!provider) return null;
+  const [knowledge, memberContext] = await Promise.all([buildStoreKnowledge(cx.db), buildMemberContext(cx.db, member)]);
+  return provider.name === 'claude'
+    ? generateWithClaude(cx, knowledge, memberContext, messages)
+    : generateWithWorkersAI(cx, knowledge, memberContext, messages);
+}
+
+/**
+ * 回覆使用者文字訊息。會先寫入使用者訊息，再寫入 AI 回覆。
+ * 回傳要傳給使用者的文字；AI 未啟用時回傳 null。
+ */
+export async function replyTo(cx, member, userText) {
+  const { db } = cx;
+  await saveMessage(db, member.id, 'user', userText);
+  const settings = await getSettings(db);
+  if (!aiProvider(cx) || settings.ai_enabled !== 'true' || member.ai_paused) return null;
+
+  const messages = await loadHistory(db, member.id);
+  if (!messages.length) return null;
+
+  let replyText;
+  try {
+    replyText = await generate(cx, member, messages);
+  } catch (err) {
+    console.error('[AI] generate failed', err?.message || err);
+    replyText = BUSY_REPLY;
+  }
   await saveMessage(db, member.id, 'assistant', replyText);
   return replyText;
 }

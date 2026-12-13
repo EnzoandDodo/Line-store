@@ -69,7 +69,7 @@ pages.dashboard = async () => {
       ${chk(st.line, 'LINE Messaging API', 'wrangler secret put LINE_CHANNEL_SECRET / LINE_CHANNEL_ACCESS_TOKEN')}
       ${chk(st.liff, 'LIFF（預約／購物／會員頁）', '設定 LIFF_ID 與 LINE_LOGIN_CHANNEL_ID')}
       ${chk(st.linePay, `LINE Pay ${st.linePay ? (st.linePaySandbox ? '(Sandbox 測試)' : '(正式)') : ''}`, st.devMode ? '目前使用模擬付款' : '設定 LINEPAY_CHANNEL_ID / LINEPAY_CHANNEL_SECRET')}
-      ${chk(st.ai, 'AI 客服（Claude）', 'wrangler secret put ANTHROPIC_API_KEY')}
+      ${chk(st.ai, `AI 客服${st.aiProvider ? (st.aiProvider.name === 'claude' ? '（Claude）' : '（Cloudflare 免費 AI）') : ''}`, '設定 ANTHROPIC_API_KEY 或啟用 Workers AI')}
       ${st.devMode ? '<div>⚠️ DEV_MODE 開啟中<div class="muted">正式上線前請在 wrangler.toml 設 DEV_MODE = "false" 後重新部署</div></div>' : ''}
     </div></div>`;
   bindBookingActions(pages.dashboard);
@@ -316,7 +316,19 @@ pages.settings = async () => {
     <h3>AI 客服</h3>
     <label>AI 自動回覆</label><select name="ai_enabled"><option value="true" ${s.ai_enabled === 'true' ? 'selected' : ''}>開啟</option><option value="false" ${s.ai_enabled !== 'true' ? 'selected' : ''}>關閉（全部由真人回覆）</option></select>
     <label>AI 額外指示（語氣、注意事項、優惠活動等）</label><textarea name="ai_extra_prompt" rows="4">${esc(s.ai_extra_prompt)}</textarea>
-    <div class="foot"><button type="button" class="btn" id="preview">檢視 AI 使用的店家資料</button><button class="btn primary">儲存設定</button></div></form>`;
+    <div class="foot"><button type="button" class="btn" id="preview">檢視 AI 使用的店家資料</button><button class="btn primary">儲存設定</button></div></form>
+    <div class="card form"><h3 style="margin-top:0">測試 AI 客服</h3>
+      <div class="muted">以客人身分問一個問題，看 AI 會怎麼回答（不會傳到 LINE，也不會記錄）。修改店家資料後請先按「儲存設定」。</div>
+      <label>問題</label><textarea id="aiQ" rows="2">請問有停車位嗎？</textarea>
+      <div class="foot"><button type="button" class="btn primary" id="aiAsk">送出測試</button></div>
+      <pre id="aiA" style="white-space:pre-wrap;background:#f6f7f9;padding:12px;border-radius:8px;min-height:40px"></pre></div>`;
+  $('#aiAsk').onclick = async () => {
+    $('#aiA').textContent = 'AI 思考中…';
+    try {
+      const r = await api('/ai/test', { method: 'POST', body: { question: $('#aiQ').value } });
+      $('#aiA').textContent = `${r.answer}\n\n— ${r.provider.name === 'claude' ? 'Claude' : 'Cloudflare Workers AI'}（${r.provider.model}），${(r.ms / 1000).toFixed(1)} 秒`;
+    } catch (e) { $('#aiA').textContent = e.message; }
+  };
   $('#f').onsubmit = async (e) => {
     e.preventDefault();
     await api('/settings', { method: 'PUT', body: Object.fromEntries(new FormData(e.target)) }).then(() => alert('已儲存')).catch(alertErr);

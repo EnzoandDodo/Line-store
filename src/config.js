@@ -17,7 +17,11 @@ export function makeConfig(env, requestUrl) {
       channelSecret: env.LINEPAY_CHANNEL_SECRET || '',
       sandbox: bool(env.LINEPAY_SANDBOX, true),
     },
-    ai: { apiKey: env.ANTHROPIC_API_KEY || '', model: env.AI_MODEL || 'claude-opus-5-5' },
+    ai: {
+      apiKey: env.ANTHROPIC_API_KEY || '',
+      model: env.AI_MODEL || 'claude-opus-5-5',
+      workersModel: env.WORKERS_AI_MODEL || '@cf/qwen/qwen3-30b-a3b-fp8',
+    },
     admin: {
       username: env.ADMIN_USERNAME || 'admin',
       password: env.ADMIN_PASSWORD || '',

@@ -21,6 +21,10 @@ migrations_dir = "migrations"
 [triggers]
 crons = ["*/5 * * * *"]
 
+# Cloudflare Workers AI（免費 AI 客服；未設定 ANTHROPIC_API_KEY 時使用）
+[ai]
+binding = "AI"
+
 [observability]
 enabled = true
 
@@ -29,6 +33,8 @@ enabled = true
 DEV_MODE = "true"
 LINEPAY_SANDBOX = "true"
 AI_MODEL = "claude-opus-5-5"
+# 免費 AI 客服使用的 Workers AI 模型
+WORKERS_AI_MODEL = "@cf/qwen/qwen3-30b-a3b-fp8"
 ADMIN_USERNAME = "admin"
 # BASE_URL 可不設，預設使用請求的網址
 LINE_LOGIN_CHANNEL_ID = "2013153531"

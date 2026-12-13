@@ -20,10 +20,14 @@ const env = { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1' };
 let proc;
 let cookie = '';
 
+// 測試用設定：拿掉 [ai]（Workers AI 只能遠端執行，本機測試不需要）
+const testConfig = path.join(process.cwd(), '.wrangler-test.toml');
+fs.writeFileSync(testConfig, fs.readFileSync('wrangler.toml', 'utf8').replace(/\[ai\]\s*\nbinding = "AI"\s*\n/, ''));
+
 before(async () => {
-  execFileSync('npx', ['wrangler', 'd1', 'migrations', 'apply', 'line-store', '--local', '--persist-to', persist], { env, stdio: 'ignore' });
-  const vars = { DEV_MODE: 'true', ADMIN_PASSWORD: 'pw', SESSION_SECRET: 'test-secret' };
-  proc = spawn('npx', ['wrangler', 'dev', '--port', String(PORT), '--ip', '127.0.0.1', '--persist-to', persist,
+  execFileSync('npx', ['wrangler', 'd1', 'migrations', 'apply', 'line-store', '--local', '--persist-to', persist, '-c', testConfig], { env, stdio: 'ignore' });
+  const vars = { DEV_MODE: 'true', ADMIN_PASSWORD: 'pw', SESSION_SECRET: 'test-secret', LINE_LOGIN_CHANNEL_ID: '', LIFF_ID: '' };
+  proc = spawn('npx', ['wrangler', 'dev', '-c', testConfig, '--port', String(PORT), '--ip', '127.0.0.1', '--persist-to', persist,
     ...Object.entries(vars).flatMap(([k, v]) => ['--var', `${k}:${v}`])], { env, stdio: 'ignore', detached: true });
   for (let i = 0; i < 120; i++) {
     try { if ((await fetch(`${base}/healthz`)).ok) return; } catch { /* 尚未啟動 */ }
@@ -34,6 +38,7 @@ before(async () => {
 
 after(() => {
   try { process.kill(-proc.pid); } catch { /* ignore */ }
+  fs.rmSync(testConfig, { force: true });
 });
 
 async function call(p, { method = 'GET', body, user = 'alice', admin = false, redirect = 'follow' } = {}) {
@@ -185,4 +190,10 @@ test('AI 客服：對話紀錄整理為 user/assistant 交替', () => {
   ]);
   assert.deepEqual(h.map((x) => x.role), ['user', 'assistant', 'user']);
   assert.equal(h[0].content, '你好\n請問營業時間');
+});
+
+test('AI 回覆清理：移除思考過程與 Markdown', async () => {
+  const { cleanReply } = await import('../src/services/ai.js');
+  assert.equal(cleanReply('<think>想一下</think>\n**有的**，附近有停車場'), '有的，附近有停車場');
+  assert.equal(cleanReply('## 營業時間\n10:00–20:00'), '營業時間\n10:00–20:00');
 });
