@@ -33,8 +33,8 @@ $('#loginForm').onsubmit = async (e) => {
     start();
   } catch (err) { $('#loginErr').textContent = err.message; }
 };
-$('#logout').onclick = async () => { await api('/logout', { method: 'POST' }); showLogin(); };
-$('#chpw').onclick = () => {
+async function logout() { await api('/logout', { method: 'POST' }); showLogin(); }
+function changePassword() {
   modal(`<h2>修改後台密碼</h2><form class="form" id="pwf">
     <label>目前密碼</label><input type="password" name="current" autocomplete="current-password" required>
     <label>新密碼（至少 8 個字元）</label><input type="password" name="next" autocomplete="new-password" minlength="8" maxlength="128" required>
@@ -50,12 +50,13 @@ $('#chpw').onclick = () => {
       closeModal(); alert('密碼已修改，下次請用新密碼登入');
     } catch (err) { alertErr(err); }
   };
-};
+}
 
 // ---------------- 頁面 ----------------
 const pages = {};
 let current = 'dashboard';
 let statusInfo = {};
+let adminUser = '';
 
 function go(page) {
   current = page;
@@ -342,7 +343,12 @@ pages.settings = async () => {
       <label>問題</label><textarea id="aiQ" rows="2">請問有停車位嗎？</textarea>
       <label>使用</label><select id="aiP"><option value="">依上方設定（含自動備援）</option>${(statusInfo.aiProviders || []).map((p) => `<option value="${p.name}">只用 ${p.label}（${esc(p.model)}）</option>`).join('')}</select>
       <div class="foot"><button type="button" class="btn primary" id="aiAsk">送出測試</button></div>
-      <pre id="aiA" style="white-space:pre-wrap;background:#f6f7f9;padding:12px;border-radius:8px;min-height:40px"></pre></div>`;
+      <pre id="aiA" style="white-space:pre-wrap;background:#f6f7f9;padding:12px;border-radius:8px;min-height:40px"></pre></div>
+    <div class="card form"><h3 style="margin-top:0">後台帳號</h3>
+      <div class="muted">目前登入：${esc(adminUser)}</div>
+      <div class="foot"><button type="button" class="btn" id="chpw">🔑 修改密碼</button><button type="button" class="btn" id="logout">登出</button></div></div>`;
+  $('#chpw').onclick = changePassword;
+  $('#logout').onclick = logout;
   $('#aiAsk').onclick = async () => {
     $('#aiA').textContent = 'AI 思考中…';
     try {
@@ -374,6 +380,7 @@ async function start() {
   try {
     const me = await api('/me');
     statusInfo = me.status;
+    adminUser = me.username;
   } catch { return showLogin(); }
   $('#login').classList.add('hidden');
   $('#app').classList.remove('hidden');
