@@ -7,6 +7,8 @@ import admin from './routes/admin.js';
 import pay from './routes/pay.js';
 import { expireStale } from './services/orders.js';
 
+export { LineNotify } from './rpc.js'; // 給 dstudio 等其他 Worker 透過 service binding 推播 LINE
+
 const app = new Hono();
 
 app.use('*', async (c, next) => {

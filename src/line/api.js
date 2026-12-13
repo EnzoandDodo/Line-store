@@ -28,6 +28,9 @@ export async function push(config, to, messages) {
   }
 }
 
+/** 推播；失敗時拋出錯誤（給需要知道結果的呼叫端） */
+export const pushStrict = (config, to, messages) => lineFetch(config, '/message/push', { body: { to, messages: arr(messages) } });
+
 export const getProfile = (config, userId) => lineFetch(config, `/profile/${encodeURIComponent(userId)}`, { method: 'GET' });
 
 export const showLoading = (config, chatId, loadingSeconds = 20) =>
