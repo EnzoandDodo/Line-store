@@ -27,6 +27,8 @@ export function makeConfig(env, requestUrl) {
       groqModel: env.GROQ_MODEL || 'openai/gpt-oss-120b',
     },
     bookingUrl: env.BOOKING_URL || '', // 有設定時，「線上預約」改連到這個網址
+    myBookingsUrl: env.MY_BOOKINGS_URL || '', // 「我的預約」網址（D.STUDIO）
+    studio: Boolean(env.DSTUDIO_DB), // D.STUDIO 模式：服務、時段、預約都以 dstudio 為準
     admin: {
       username: env.ADMIN_USERNAME || 'admin',
       password: env.ADMIN_PASSWORD || '',

@@ -235,7 +235,7 @@ admin.put('/chats/:memberId/ai', async (c) =>
   c.json(await chat.setAiPaused(c.get('cx').db, Number(c.req.param('memberId')), (await body(c)).paused)));
 
 // 檢視 AI 客服目前使用的店家知識
-admin.get('/ai/prompt', async (c) => c.json({ prompt: await ai.buildStoreKnowledge(c.get('cx').db) }));
+admin.get('/ai/prompt', async (c) => c.json({ prompt: await ai.buildStoreKnowledge(c.get('cx').db, c.get('cx').env?.DSTUDIO_DB) }));
 
 // 列出某家 AI 可用的模型
 admin.get('/ai/models', async (c) => {

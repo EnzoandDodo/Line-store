@@ -13,9 +13,11 @@ export function text(config, t) {
   return { type: 'text', text: String(t).slice(0, 5000) };
 }
 
+export const myBookingsUrl = (config) => config.myBookingsUrl || liffUrl(config, 'member.html');
+
 export function menuCard(config, storeName) {
   const btn = (label, page, style = 'secondary') => ({
-    type: 'button', style, height: 'sm', action: { type: 'uri', label, uri: liffUrl(config, page) },
+    type: 'button', style, height: 'sm', action: { type: 'uri', label, uri: /^https?:/.test(page) ? page : liffUrl(config, page) },
   });
   return {
     type: 'flex',
@@ -33,8 +35,9 @@ export function menuCard(config, storeName) {
         type: 'box', layout: 'vertical', spacing: 'sm',
         contents: [
           btn('📅 線上預約', 'booking.html', 'primary'),
-          btn('🛍 線上購物', 'shop.html'),
-          btn('👤 會員中心', 'member.html'),
+          ...(config.studio
+            ? [btn('📋 我的預約', myBookingsUrl(config))]
+            : [btn('🛍 線上購物', 'shop.html'), btn('👤 會員中心', 'member.html')]),
         ],
       },
     },
@@ -63,7 +66,7 @@ export function receipt(config, { title, color = '#06C755', rows, buttonLabel, b
   if (buttonLabel) {
     bubble.footer = {
       type: 'box', layout: 'vertical',
-      contents: [{ type: 'button', style: 'link', action: { type: 'uri', label: buttonLabel, uri: liffUrl(config, buttonPage) } }],
+      contents: [{ type: 'button', style: 'link', action: { type: 'uri', label: buttonLabel, uri: /^https?:/.test(buttonPage) ? buttonPage : liffUrl(config, buttonPage) } }],
     };
   }
   return { type: 'flex', altText: title, contents: bubble };

@@ -10,6 +10,7 @@ const webhook = new Hono();
 // 關鍵字 → 固定回覆（優先於 AI）
 export function keywordReply(config, textIn, settings) {
   const t = textIn.trim();
+  if (config.studio) return studioKeywordReply(config, t, settings);
   if (/^(選單|menu|服務|主選單)$/i.test(t)) return msg.menuCard(config, settings.store_name);
   if (/^(預約|我要預約|線上預約)$/.test(t)) {
     return msg.receipt(config, { title: '線上預約', color: '#2D6CDF', rows: [['說明', '點選下方按鈕選擇服務、設計師與時段']], buttonLabel: '📅 立即預約', buttonPage: 'booking.html' });
@@ -22,6 +23,23 @@ export function keywordReply(config, textIn, settings) {
   }
   if (/^(營業時間|地址|電話|營業資訊)$/.test(t)) {
     return msg.text(config, `🏠 ${settings.store_name}\n📍 ${settings.store_address}\n📞 ${settings.store_phone}\n🕙 ${settings.open_time}–${settings.close_time}`);
+  }
+  return null;
+}
+
+// D.STUDIO 模式：預約、我的預約、營業資訊
+function studioKeywordReply(config, t, settings) {
+  if (/^(選單|menu|服務|主選單)$/i.test(t)) return msg.menuCard(config, settings.store_name);
+  if (/^(預約|我要預約|線上預約)$/.test(t)) {
+    return msg.receipt(config, { title: '線上預約', color: '#1C1B19', rows: [['說明', '選擇服務、加購與時段，送出後會收到 LINE 通知']], buttonLabel: '📅 立即預約', buttonPage: 'booking.html' });
+  }
+  if (/^(會員|會員中心|我的預約|我的訂單|查預約|查詢預約)$/.test(t)) {
+    return msg.receipt(config, { title: '我的預約', color: '#A8865A', rows: [['說明', '查看預約日期、項目與確認狀態，24 小時前可線上取消']], buttonLabel: '📋 查看我的預約', buttonPage: msg.myBookingsUrl(config) });
+  }
+  if (/^(營業時間|地址|電話|營業資訊|交通|位置|交通位置)$/.test(t)) {
+    const map = `https://maps.google.com/?q=${encodeURIComponent(settings.store_address)}`;
+    return msg.text(config, [`🏛 ${settings.store_name}`, `📍 ${settings.store_address}`, `🗺 ${map}`,
+      ...(settings.store_phone ? [`📞 ${settings.store_phone}`] : []), '🗓 採預約制，每週日公休', `📅 線上預約：${msg.liffUrl(config, 'booking.html')}`].join('\n'));
   }
   return null;
 }

@@ -17,6 +17,7 @@ export const DEFAULT_SETTINGS = {
   ai_enabled: 'true',
   ai_provider: 'auto', // auto / claude / gemini / groq / workers-ai
   ai_extra_prompt: '語氣親切專業，使用繁體中文。',
+  store_policy: '', // 預約須知（D.STUDIO 模式給 AI 參考）
   welcome_message: '歡迎加入！點選下方選單即可線上預約、購物與查看會員資料，有任何問題也可以直接傳訊息問我們 😊',
 };
 

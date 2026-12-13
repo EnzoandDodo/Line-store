@@ -22,7 +22,9 @@ let cookie = '';
 
 // 測試用設定：拿掉 [ai]（Workers AI 只能遠端執行，本機測試不需要）
 const testConfig = path.join(process.cwd(), '.wrangler-test.toml');
-fs.writeFileSync(testConfig, fs.readFileSync('wrangler.toml', 'utf8').replace(/\[ai\]\s*\nbinding = "AI"\s*\n/, ''));
+fs.writeFileSync(testConfig, fs.readFileSync('wrangler.toml', 'utf8')
+  .replace(/\[ai\]\s*\nbinding = "AI"\s*\n/, '')
+  .replace(/# D\.STUDIO[^\n]*\n\[\[d1_databases\]\]\nbinding = "DSTUDIO_DB"[\s\S]*?database_id = "[^"]*"\n/, '')); // 測試只用本系統資料
 
 before(async () => {
   execFileSync('npx', ['wrangler', 'd1', 'migrations', 'apply', 'line-store', '--local', '--persist-to', persist, '-c', testConfig], { env, stdio: 'ignore' });
@@ -255,4 +257,34 @@ test('AI 客服：會員資料包含購物訂單與 D.STUDIO 預約', async () =
   assert.match(ctx, /- 訂單 A001（2026-12-10 下單）護髮油 x1，NT\$680，狀態：已出貨，宅配/);
   const empty = await buildMemberContext(db, { id: 1, line_user_id: '', tier: '一般', points: 0 }, null);
   assert.match(empty, /這位客人目前沒有即將到來的預約/);
+});
+
+test('D.STUDIO 模式：AI 使用 dstudio 的服務價格、預約須知與空檔', async () => {
+  const { buildStoreKnowledge, buildMemberContext } = await import('../src/services/ai.js');
+  const { keywordReply } = await import('../src/line/webhook.js');
+  const services = [
+    { kind: 'main', cat: '睫毛管理', title: 'LASH LIFT', descr: '韓式翹睫', minutes: 90, price: 1580, price_from: 0 },
+    { kind: 'addon', cat: '', title: '修眉', descr: '', minutes: 10, price: 100, price_from: 0 },
+  ];
+  const sdb = { prepare: (sql) => ({
+    all: async () => ({ results: /FROM services/.test(sql) ? services : [] }),
+    bind: () => ({ all: async () => ({ results: /FROM slots/.test(sql) ? [{ date: '2099-01-05', time: '14:30' }] : [] }) }),
+  }) };
+  const settings = { store_name: 'D.STUDIO', store_address: '臺北市大安區安和路一段21巷18號1樓', store_phone: '', store_policy: '每週日固定公休', ai_extra_prompt: '' };
+  const db = { prepare: (sql) => ({ bind: () => ({ all: async () => ({ results: /FROM settings/.test(sql) ? Object.entries(settings).map(([key, value]) => ({ key, value })) : [] }) }) }) };
+  const k = await buildStoreKnowledge(db, sdb);
+  assert.match(k, /D\.STUDIO/);
+  assert.match(k, /- LASH LIFT：NT\$1,580，約 90 分鐘（韓式翹睫）/);
+  assert.match(k, /- 修眉：NT\$100/);
+  assert.match(k, /每週日固定公休/);
+  assert.doesNotMatch(k, /02-1234-5678|購物運費/);
+  const m = await buildMemberContext(db, { id: 1, line_user_id: 'U1', tier: '一般', points: 0 }, sdb);
+  assert.match(m, /最近可預約時段[\s\S]*- 1\/5（週一） 14:30/);
+  // 關鍵字
+  const config = { studio: true, bookingUrl: 'https://liff.line.me/B', myBookingsUrl: 'https://liff.line.me/B?view=mine', line: { liffId: 'L' } };
+  const info = keywordReply(config, '營業資訊', settings);
+  assert.match(info.text, /安和路[\s\S]*週日公休[\s\S]*https:\/\/liff\.line\.me\/B/);
+  const mine = keywordReply(config, '我的訂單', settings);
+  assert.equal(mine.contents.footer.contents[0].action.uri, 'https://liff.line.me/B?view=mine');
+  assert.equal(keywordReply(config, '線上購物', settings), null); // 交給 AI
 });

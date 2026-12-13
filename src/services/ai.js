@@ -2,13 +2,50 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { all, run, getSettings, twNow } from '../db.js';
 import * as booking from './booking.js';
+import * as studio from './studio.js';
 
 const HISTORY_LIMIT = 12; // 帶入最近幾則對話
 
 const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
 
+/** D.STUDIO 模式的店家知識：服務價格來自 dstudio，預約須知與店家資訊來自設定 */
+function studioKnowledge(s, catalog, faqs) {
+  const contact = s.store_phone ? `請客人致電 ${s.store_phone}，或` : '請客人';
+  return `你是「${s.store_name}」LINE 官方帳號的文字客服。${s.store_name} 是預約制的美睫工作室。
+${s.ai_extra_prompt}
+
+# 回覆規則
+- 回覆會直接顯示在 LINE 聊天室：使用純文字，不要用 Markdown 標題、表格或粗體符號；可適度使用 emoji。
+- 盡量簡短（通常 3–6 行內），一次回答使用者問的事。
+- 只根據下方「店家資料」回答。資料中沒有的資訊（例如停車、個別價格例外、醫療建議、不在清單上的服務）不要自行編造，${contact}直接在聊天室留言，店員會回覆。
+- 你不能直接幫客人預約、改期或取消。預約請點選聊天室下方的「線上預約」；查看自己的預約請點「我的預約」；改期或取消依預約須知辦理，說明店員會協助。
+- 客人問有沒有空檔或最近可以約的時間：根據「目前對話的會員」裡的「最近可預約時段」列出幾個，並請客人到「線上預約」選擇；清單是空的就說目前線上時段已滿，可以留言由店員協助安排。
+- 客人問「訂單」「預約」「我的單」的狀態時：客人說的「訂單」通常是指預約。請根據「目前對話的會員」裡的預約逐筆列出日期時間、項目與狀態；沒有預約才說目前查不到紀錄，並請客人點選下方「我的預約」查看。
+- 若客人情緒激動、要求真人或涉及客訴退款，請道歉並說明已通知專人，稍後會由店員回覆。
+- 不要說你無法查詢，也不要提到「系統」「資料」或引用資料裡的標題文字。
+
+# 店家資料
+店名：${s.store_name}
+地址：${s.store_address}${s.store_phone ? `\n電話：${s.store_phone}` : ''}
+營業方式：採預約制，可預約的日期與時段以「線上預約」為準。
+
+## 預約須知
+${s.store_policy || '（無）'}
+
+## 服務項目與價格
+${studio.catalogText(catalog)}
+
+## 常見問題
+${faqs.map((f) => `Q：${f.question}\nA：${f.answer}`).join('\n\n') || '（無）'}`;
+}
+
 /** 店家知識（內容只在後台修改時才變動 → 可吃到 prompt cache） */
-export async function buildStoreKnowledge(db) {
+export async function buildStoreKnowledge(db, studioDb) {
+  const catalog = await studio.catalog(studioDb);
+  if (catalog) {
+    const [s, faqs] = await Promise.all([getSettings(db), all(db, 'SELECT * FROM faqs ORDER BY sort, id')]);
+    return studioKnowledge(s, catalog, faqs);
+  }
   const [s, services, staff, products, faqs] = await Promise.all([
     getSettings(db),
     all(db, 'SELECT * FROM services WHERE is_active = 1 ORDER BY sort, id'),
@@ -76,16 +113,17 @@ export async function dstudioBookings(dstudioDb, lineUserId) {
   }
 }
 
-const mdw = (date) => `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}（週${WEEKDAYS[new Date(`${date}T00:00:00Z`).getUTCDay()]}）`;
+const { mdw } = studio;
 const listBlock = (title, lines, empty) => `## ${title}\n${lines.length ? lines.map((l) => `- ${l}`).join('\n') : empty}`;
 
 /** 每位會員的即時資訊（放在快取斷點之後） */
 export async function buildMemberContext(db, member, dstudioDb) {
   const now = twNow();
-  const [upcoming, orders, studio] = await Promise.all([
+  const [upcoming, orders, studioBks, slots] = await Promise.all([
     booking.upcomingMemberBookings(db, member.id),
     recentMemberOrders(db, member.id),
     dstudioBookings(dstudioDb, member.line_user_id),
+    studio.openSlots(dstudioDb),
   ]);
   return `# 目前對話的會員
 現在時間：${booking.todayStr()} 週${WEEKDAYS[now.getUTCDay()]} ${String(now.getUTCHours()).padStart(2, '0')}:${String(now.getUTCMinutes()).padStart(2, '0')}
@@ -93,10 +131,10 @@ export async function buildMemberContext(db, member, dstudioDb) {
 會員等級：${member.tier}，點數：${member.points}
 ${listBlock('預約（即將到來）', [
     ...upcoming.map((b) => `${mdw(b.date)} ${b.start_time} ${b.service_name}（設計師：${b.staff_name || '不指定'}），狀態：${b.status === 'awaiting_payment' ? '待付訂金' : '已確認'}`),
-    ...studio.map((b) => `${mdw(b.date)} ${b.time} ${b.items}（D.STUDIO），狀態：${DSTUDIO_STATUS[b.status] || b.status}`),
+    ...studioBks.map((b) => `${mdw(b.date)} ${b.time} ${b.items}（D.STUDIO），狀態：${DSTUDIO_STATUS[b.status] || b.status}`),
   ], '這位客人目前沒有即將到來的預約。')}
 ${listBlock('購物訂單（最近 5 筆）', orders.map((o) => `訂單 ${o.order_no}（${o.created_at.slice(0, 10)} 下單）${o.items || ''}，NT$${o.amount}，狀態：${ORDER_STATUS[o.status] || o.status}，${o.delivery === 'pickup' ? '到店取貨' : '宅配'}`),
-    '這位客人沒有購物訂單。')}`;
+    '這位客人沒有購物訂單。')}${dstudioDb ? `\n${listBlock('最近可預約時段（尚未被預約）', slots.map((x) => `${mdw(x.date)} ${x.time}`), '目前線上沒有可預約的時段。')}` : ''}`;
 }
 
 export function saveMessage(db, memberId, role, content) {
@@ -255,7 +293,7 @@ const GENERATORS = { claude: generateWithClaude, gemini: generateWithGemini, gro
 export async function generate(cx, member, messages, { preferred = 'auto', only } = {}) {
   const chain = only ? [only].filter((n) => PROVIDERS[n]?.available(cx)) : providerChain(cx, preferred);
   if (!chain.length) return null;
-  const [knowledge, memberContext] = await Promise.all([buildStoreKnowledge(cx.db), buildMemberContext(cx.db, member, cx.env?.DSTUDIO_DB)]);
+  const [knowledge, memberContext] = await Promise.all([buildStoreKnowledge(cx.db, cx.env?.DSTUDIO_DB), buildMemberContext(cx.db, member, cx.env?.DSTUDIO_DB)]);
   const errors = [];
   for (const name of chain) {
     try {
