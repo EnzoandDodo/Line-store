@@ -97,7 +97,7 @@ export const PROVIDERS = {
   groq: { label: 'Groq', available: (cx) => Boolean(cx.config.ai.groqKey), model: (cx) => cx.config.ai.groqModel },
   'workers-ai': { label: 'Cloudflare Workers AI', available: (cx) => Boolean(cx.env?.AI), model: (cx) => cx.config.ai.workersModel },
 };
-const AUTO_ORDER = ['claude', 'gemini', 'groq', 'workers-ai'];
+const AUTO_ORDER = ['claude', 'groq', 'gemini', 'workers-ai'];
 
 /**
  * 依序要嘗試的供應商：先用後台選的（auto = 依 Claude → Gemini → Groq → Workers AI），
@@ -169,7 +169,7 @@ async function generateWithWorkersAI(cx, system, messages) {
 }
 
 async function fetchJson(url, init, label) {
-  const res = await fetch(url, { ...init, signal: AbortSignal.timeout(20000) });
+  const res = await fetch(url, { ...init, signal: AbortSignal.timeout(12000) });
   const text = await res.text();
   if (!res.ok) throw new Error(`${label} 錯誤 ${res.status}: ${text.slice(0, 300)}`);
   return JSON.parse(text);

@@ -91,7 +91,7 @@ npm run deploy             # 網址：https://line-store.<你的子網域>.worke
 | Groq | 有免費方案 | `GROQ_API_KEY`（[Groq Console](https://console.groq.com/keys) 取得；模型：`GROQ_MODEL`） |
 | Claude | 付費 | `ANTHROPIC_API_KEY`（[Claude Console](https://platform.claude.com/) 取得；模型：`AI_MODEL`） |
 
-自動順序為 Claude → Gemini → Groq → Workers AI。後台「店家設定」最下方的「測試 AI 客服」可以指定只用某一家，比較回答品質。
+自動順序為 Claude → Groq → Gemini → Workers AI（Groq 速度最快，排在前面）。後台「店家設定」最下方的「測試 AI 客服」可以指定只用某一家，比較回答品質。
 各家免費方案的額度與條款會變動，請以官網為準（例如 Gemini 免費方案的對話內容可能被用於改進產品）。
 
 AI 只根據以下資料回答，不會亂編價格或承諾：

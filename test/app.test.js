@@ -202,7 +202,7 @@ test('AI 供應商順序與自動備援', async () => {
   const { providerChain } = await import('../src/services/ai.js');
   const cx = (k) => ({ env: { AI: {} }, config: { ai: { apiKey: '', geminiKey: k.gemini || '', groqKey: k.groq || '' } } });
   assert.deepEqual(providerChain(cx({})), ['workers-ai']);
-  assert.deepEqual(providerChain(cx({ gemini: 'g', groq: 'q' })), ['gemini', 'groq', 'workers-ai']);
-  assert.deepEqual(providerChain(cx({ gemini: 'g', groq: 'q' }), 'groq'), ['groq', 'gemini', 'workers-ai']);
+  assert.deepEqual(providerChain(cx({ gemini: 'g', groq: 'q' })), ['groq', 'gemini', 'workers-ai']);
+  assert.deepEqual(providerChain(cx({ gemini: 'g', groq: 'q' }), 'gemini'), ['gemini', 'groq', 'workers-ai']);
   assert.deepEqual(providerChain(cx({ groq: 'q' }), 'gemini'), ['groq', 'workers-ai']); // 選了未設定的 → 依自動順序
 });
