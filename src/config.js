@@ -22,9 +22,9 @@ export function makeConfig(env, requestUrl) {
       model: env.AI_MODEL || 'claude-opus-5-5',
       workersModel: env.WORKERS_AI_MODEL || '@cf/mistralai/mistral-small-3.1-24b-instruct',
       geminiKey: env.GEMINI_API_KEY || '',
-      geminiModel: env.GEMINI_MODEL || 'gemini-2.5-flash',
+      geminiModel: env.GEMINI_MODEL || 'gemini-3.8-flash',
       groqKey: env.GROQ_API_KEY || '',
-      groqModel: env.GROQ_MODEL || 'llama-3.3-70b-versatile',
+      groqModel: env.GROQ_MODEL || 'openai/gpt-oss-120b',
     },
     admin: {
       username: env.ADMIN_USERNAME || 'admin',
