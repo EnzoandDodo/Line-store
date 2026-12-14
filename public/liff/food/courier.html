@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>外送員</title>
+<link rel="stylesheet" href="../style.css">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="food.css">
+<script src="https://static.line-scdn.net/liff/edge/2/sdk.js" charset="utf-8"></script>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="../common.js"></script>
+<script src="food.js"></script>
+</head>
+<body class="food">
+<header><h1>🛵 外送員</h1><label class="switch hidden" id="onWrap" style="color:#fff;margin:0"><input type="checkbox" id="online"> 上線接單</label></header>
+<main id="main"><div class="loading">載入中…</div></main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const SEND_EVERY_MS = 5000;   // 移動中最快每 5 秒回報一次
+const HEARTBEAT_MS = 10000;   // 沒移動也至少每 10 秒回報（維持「在線」並更新可接訂單）
+let courier = null, job = null, jobs = [], history_ = [];
+let watchId = null, lastPos = null, lastSent = 0, sending = false, heartbeat = null, wakeLock = null;
+let map, meMarker, jobKey = '';
+
+async function load() {
+  const d = await App.api('/food/courier');
+  courier = d.courier; job = d.job; history_ = d.history || [];
+  $('onWrap').classList.toggle('hidden', !courier);
+  if (courier) $('online').checked = !!courier.is_online;
+}
+
+// ---------- GPS ----------
+async function send(force = false) {
+  if (!lastPos || sending) return;
+  if (!force && Date.now() - lastSent < SEND_EVERY_MS) return;
+  sending = true;
+  try {
+    const r = await App.api('/food/courier/location', { method: 'POST', body: lastPos });
+    lastSent = Date.now();
+    const changed = (r.job?.status || '') + (r.job?.order_no || '') !== (job?.status || '') + (job?.order_no || '');
+    const newJobs = r.jobs.filter((j) => !jobs.some((x) => x.order_no === j.order_no));
+    if (newJobs.length && !r.job) { App.toast(`🔔 附近有 ${newJobs.length} 張新訂單`); navigator.vibrate?.([200, 100, 200]); }
+    jobs = r.jobs; job = r.job;
+    changed || newJobs.length || jobs.length !== document.querySelectorAll('[data-accept]').length ? render() : updateGps();
+  } catch (e) { $('gps') && ($('gps').className = 'gps bad', $('gps').textContent = e.message); }
+  finally { sending = false; }
+}
+
+function startGps() {
+  if (watchId !== null) return;
+  if (!navigator.geolocation) return App.toast('此裝置不支援定位');
+  watchId = navigator.geolocation.watchPosition((p) => {
+    lastPos = { lat: p.coords.latitude, lng: p.coords.longitude, accuracy: p.coords.accuracy, heading: p.coords.heading, speed: p.coords.speed };
+    send();
+  }, (e) => {
+    if (e.code === 1) return App.toast('請允許存取位置，才能接單');
+    if ($('gps')) { $('gps').className = 'gps bad'; $('gps').textContent = '定位訊號不佳，持續嘗試中…'; } // 暫時收不到訊號時不打擾，繼續等待
+  }, { enableHighAccuracy: true, maximumAge: 3000, timeout: 20000 });
+  heartbeat = setInterval(() => send(true), HEARTBEAT_MS);
+  navigator.wakeLock?.request('screen').then((l) => (wakeLock = l)).catch(() => {}); // 上線時保持螢幕不關閉
+}
+
+function stopGps() {
+  if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+  watchId = null; clearInterval(heartbeat); wakeLock?.release().catch(() => {}); wakeLock = null;
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && courier?.is_online) { navigator.wakeLock?.request('screen').then((l) => (wakeLock = l)).catch(() => {}); send(true); }
+});
+
+$('online').onchange = async () => {
+  const online = $('online').checked;
+  try {
+    let pos = {};
+    if (online) { pos = await Food.locate(); lastPos = pos; }
+    courier = (await App.api('/food/courier/online', { method: 'PUT', body: { online, ...pos } })).courier;
+    if (online) { startGps(); await send(true); App.toast('已上線，開始接單'); }
+    else { stopGps(); jobs = []; App.toast('已下線'); }
+    render();
+  } catch (e) { $('online').checked = !online; App.toast(e.message); }
+};
+
+function updateGps() {
+  if (!$('gps') || !lastPos) return;
+  $('gps').className = 'gps ok';
+  $('gps').textContent = `GPS 回報中・精準度 ±${Math.round(lastPos.accuracy || 0)} 公尺`;
+  if (map && meMarker) meMarker.setLatLng([lastPos.lat, lastPos.lng]);
+}
+
+// ---------- 畫面 ----------
+function render() {
+  if (!courier) return renderRegister();
+  map = null; meMarker = null;
+  if (job) return renderJob();
+  const today = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
+  const todays = history_.filter((h) => (h.delivered_at || '').startsWith(today));
+  $('main').innerHTML = `
+    <div class="card"><div class="row"><div><b>${App.esc(courier.name)}</b><div class="muted">${Food.VEHICLE[courier.vehicle]} ${App.esc(courier.plate || '')}</div></div>
+      <a href="#" id="edit" class="muted">編輯資料</a></div>
+      <div class="gps" id="gps" style="margin-top:8px">${courier.is_online ? '取得定位中…' : '目前離線：打開右上角「上線接單」開始接單'}</div>
+      <div class="row" style="margin-top:8px"><span class="muted">今日完成 ${todays.length} 單</span><b>收入 ${App.money(todays.reduce((s, h) => s + h.delivery_fee, 0))}</b></div></div>
+    ${courier.is_online ? `<h3 class="muted" style="margin:16px 4px 8px">附近可接的訂單</h3>
+      ${jobs.map((j) => `<div class="card"><div class="row"><b>${App.esc(j.merchant_name)}</b><span class="price">${App.money(j.delivery_fee)}</span></div>
+        <div class="muted">${App.esc(j.merchant_address)}</div>
+        <div class="muted">到商家 ${Food.km(j.to_merchant_m)}・外送距離 ${Food.km(j.delivery_m)}${j.ready ? '・<span class="badge ok">餐點已備妥</span>' : ''}</div>
+        <div style="height:8px"></div><button class="btn" data-accept="${j.order_no}">接單</button></div>`).join('') || '<div class="empty">目前附近沒有訂單，有新單會通知您</div>'}` : ''}
+    ${history_.length ? `<div class="card"><h2>最近完成</h2>${history_.slice(0, 10).map((h) => `<div class="row list-item"><span>${App.esc(h.merchant_name)}<br><span class="muted">${App.esc(h.delivered_at)}</span></span><span>${App.money(h.delivery_fee)}</span></div>`).join('')}</div>` : ''}`;
+  updateGps();
+  $('edit').onclick = (e) => { e.preventDefault(); renderRegister(); };
+  document.querySelectorAll('[data-accept]').forEach((b) => (b.onclick = async () => {
+    b.disabled = true;
+    try { job = await App.api(`/food/courier/jobs/${b.dataset.accept}/accept`, { method: 'POST' }); App.toast('接單成功！請前往商家取餐'); render(); }
+    catch (e) { App.toast(e.message); jobs = jobs.filter((j) => j.order_no !== b.dataset.accept); render(); }
+  }));
+}
+
+function nav(lat, lng) { return `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}&travelmode=driving`; }
+
+function renderJob() {
+  const o = job, toShop = o.status === 'accepted';
+  $('main').innerHTML = `
+    <div class="card"><div class="row"><div class="big">${toShop ? '① 前往商家取餐' : '② 送餐給客人'}</div>${Food.badge(o.status)}</div>
+      <div class="gps" id="gps"></div></div>
+    <div class="card"><div class="map tall" id="map"></div></div>
+    <div class="card">
+      <div class="row"><b>🏪 ${App.esc(o.merchant_name)}</b>${o.ready_at ? '<span class="badge ok">已備妥</span>' : '<span class="badge warn">備餐中</span>'}</div>
+      <div class="muted">${App.esc(o.merchant_address)}</div>
+      <div class="inline" style="margin:8px 0"><a class="btn sm ghost" href="tel:${App.esc(o.merchant_phone)}">📞 商家</a><a class="btn sm ghost" target="_blank" href="${nav(o.merchant_lat, o.merchant_lng)}">🧭 導航到商家</a></div>
+      ${o.items.map((i) => `<div class="row list-item"><span>${App.esc(i.name)}</span><b>× ${i.quantity}</b></div>`).join('')}
+      <div class="row list-item" style="margin-top:8px"><b>🏠 ${App.esc(o.recipient)}</b><span>${Food.km(o.distance_m)}</span></div>
+      <div class="muted">${App.esc(o.address)}${o.note ? `<br>📝 ${App.esc(o.note)}` : ''}</div>
+      <div class="inline" style="margin:8px 0"><a class="btn sm ghost" href="tel:${App.esc(o.phone)}">📞 客人</a><a class="btn sm ghost" target="_blank" href="${nav(o.lat, o.lng)}">🧭 導航到客人</a></div>
+      <div style="height:8px"></div>
+      <button class="btn ${toShop ? '' : 'green'}" id="next">${toShop ? '已取餐，開始外送' : '已送達'}</button>
+    </div>`;
+  map = Food.map($('map'), [o.merchant_lat, o.merchant_lng], 15);
+  Food.marker(map, [o.merchant_lat, o.merchant_lng], '🏪');
+  Food.marker(map, [o.lat, o.lng], '🏠');
+  const pts = [[o.merchant_lat, o.merchant_lng], [o.lat, o.lng]];
+  if (lastPos) { meMarker = Food.marker(map, [lastPos.lat, lastPos.lng], '🛵', 'rider'); pts.push([lastPos.lat, lastPos.lng]); }
+  map.fitBounds(pts, { padding: [40, 40] });
+  updateGps();
+  $('next').onclick = async () => {
+    if (!toShop && !confirm('確認餐點已交給客人？')) return;
+    try {
+      const r = await App.api(`/food/courier/jobs/${o.order_no}/${toShop ? 'pickup' : 'deliver'}`, { method: 'POST' });
+      if (r.status === 'delivered') { App.toast(`完成！收入 ${App.money(r.delivery_fee)}`); await load(); job = null; }
+      else job = r;
+      render();
+    } catch (e) { App.toast(e.message); }
+  };
+}
+
+function renderRegister() {
+  const c = courier || {};
+  $('main').innerHTML = `<div class="card"><h2>${courier ? '編輯資料' : '🛵 成為外送員'}</h2>
+    ${courier ? '' : '<p class="muted">註冊後打開「上線接單」，系統會把您附近的訂單推播給您。接單後客人會在地圖上看到您的即時位置。</p>'}
+    <label>姓名</label><input id="name" value="${App.esc(c.name || '')}">
+    <label>手機</label><input id="phone" type="tel" value="${App.esc(c.phone || '')}">
+    <label>交通工具</label><select id="vehicle">${Object.entries(Food.VEHICLE).map(([k, v]) => `<option value="${k}" ${c.vehicle === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
+    <label>車牌（機車／汽車）</label><input id="plate" value="${App.esc(c.plate || '')}">
+    <div style="height:12px"></div><button class="btn" id="save">${courier ? '儲存' : '完成註冊'}</button>
+    ${courier ? '<button class="btn ghost" id="back" style="margin-top:8px">返回</button>' : ''}</div>`;
+  if (courier) $('back').onclick = render;
+  $('save').onclick = async () => {
+    try {
+      courier = (await App.api('/food/courier', { method: 'PUT', body: { name: $('name').value, phone: $('phone').value, vehicle: $('vehicle').value, plate: $('plate').value } })).courier;
+      $('onWrap').classList.remove('hidden'); App.toast('已儲存'); render();
+    } catch (e) { App.toast(e.message); }
+  };
+}
+
+(async () => {
+  try {
+    await App.init();
+    await load();
+    if (courier?.is_online || job) startGps(); // 重新開啟頁面時繼續回報位置
+    render();
+  } catch (e) { $('main').innerHTML = `<div class="empty">${App.esc(e.message)}</div>`; }
+})();
+</script>
+</body>
+</html>

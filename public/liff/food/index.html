@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>美食外送</title>
+<link rel="stylesheet" href="../style.css">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="food.css">
+<script src="https://static.line-scdn.net/liff/edge/2/sdk.js" charset="utf-8"></script>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="../common.js"></script>
+<script src="food.js"></script>
+</head>
+<body class="food">
+<header><h1 id="title">🍱 美食外送</h1><a href="order.html">我的訂單</a></header>
+<main id="main"><div class="loading">載入中…</div></main>
+<div class="bottom hidden" id="bottom"><div class="inner">
+  <div class="row" style="margin-bottom:8px"><span class="muted" id="cartInfo"></span><span class="price" id="cartTotal"></span></div>
+  <button class="btn" id="next">去結帳</button>
+</div></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let loc = JSON.parse(localStorage.getItem('foodLoc') || 'null'); // { lat, lng, address }
+let shop = null, menu = [];
+let cart = {}; // menuItemId -> qty（只保留同一家店）
+
+const q = () => (loc ? `?lat=${loc.lat}&lng=${loc.lng}` : '');
+const subtotal = () => menu.reduce((s, i) => s + (cart[i.id] || 0) * i.price, 0);
+const count = () => Object.values(cart).reduce((a, b) => a + b, 0);
+
+function setLoc(l) { loc = l; localStorage.setItem('foodLoc', JSON.stringify(l)); }
+
+// ---------- 1. 選外送地點 ----------
+function renderLocation(after = renderShops) {
+  $('bottom').classList.add('hidden');
+  $('title').textContent = '📍 外送地點';
+  $('main').innerHTML = `<div class="card">
+    <h2>要送到哪裡？</h2>
+    <div class="map tall" id="map"></div>
+    <p class="muted">拖動地圖，讓圖釘對準外送地點</p>
+    <button class="btn ghost" id="me">📡 使用我目前的位置</button>
+    <label>地址（含樓層、門牌）</label><input id="addr" value="${App.esc(loc?.address || '')}" placeholder="例：台北市信義區松仁路 100 號 5 樓">
+    <div style="height:12px"></div><button class="btn" id="ok">確認地點</button></div>`;
+  const p = Food.picker($('map'), loc);
+  $('me').onclick = () => p.locateMe();
+  if (!loc) p.locateMe();
+  $('ok').onclick = () => {
+    const address = $('addr').value.trim();
+    if (!address) return App.toast('請填寫地址');
+    setLoc({ ...p.get(), address });
+    after();
+  };
+}
+
+// ---------- 2. 附近商家 ----------
+async function renderShops() {
+  shop = null;
+  $('title').textContent = '🍱 美食外送';
+  $('bottom').classList.add('hidden');
+  $('main').innerHTML = '<div class="loading">尋找附近的餐廳…</div>';
+  const list = await App.api(`/food/merchants${q()}`);
+  $('main').innerHTML = `<div class="card row" id="where" style="cursor:pointer"><span>📍 ${App.esc(loc.address)}</span><span class="muted">變更 ›</span></div>
+    ${list.map((m) => `<div class="card shop" data-id="${m.id}">
+      <div class="img">${Food.img('merchant', m, '🍜')}</div>
+      <div class="info"><div style="font-weight:700">${App.esc(m.name)}</div>
+        <div class="muted">${App.esc(m.description || '')}</div>
+        <div class="muted" style="margin-top:4px">${Food.km(m.distance_m)}・外送費 ${App.money(m.delivery_fee)}・約 ${m.prep_min + Math.ceil(m.distance_m / 250)} 分鐘・${App.money(m.min_price)} 起</div>
+      </div></div>`).join('') || '<div class="empty">這個地點附近目前沒有營業中的餐廳</div>'}`;
+  $('where').onclick = () => renderLocation();
+  document.querySelectorAll('.shop').forEach((el) => (el.onclick = () => openShop(el.dataset.id)));
+}
+
+// ---------- 3. 菜單與購物車 ----------
+async function openShop(id) {
+  const saved = JSON.parse(sessionStorage.getItem('foodCart') || '{}');
+  cart = saved.shopId == id ? saved.items : {};
+  const d = await App.api(`/food/merchants/${id}${q()}`);
+  shop = d.merchant; menu = d.menu;
+  history.replaceState(null, '', `?shop=${id}`);
+  renderMenu();
+}
+
+function saveCart() { sessionStorage.setItem('foodCart', JSON.stringify({ shopId: shop.id, items: cart })); }
+
+function renderMenu() {
+  $('title').textContent = shop.name;
+  const cats = [...new Set(menu.map((i) => i.category || '餐點'))];
+  $('main').innerHTML = `<div class="card"><a href="#" id="back" class="muted">‹ 所有餐廳</a>
+      <h2 style="margin-top:8px">${App.esc(shop.name)}</h2>
+      <div class="muted">${App.esc(shop.address)}・${Food.km(shop.distance_m)}・外送費 ${App.money(shop.delivery_fee)}</div></div>
+    ${cats.map((c) => `<div class="card"><h2>${App.esc(c)}</h2>${menu.filter((i) => (i.category || '餐點') === c).map((i) => `
+      <div class="dish list-item"><div class="img">${Food.img('menu', i)}</div>
+        <div class="info"><div style="font-weight:600">${App.esc(i.name)}</div><div class="muted">${App.esc(i.description || '')}</div>
+          <div class="row" style="margin-top:6px"><span class="price">${App.money(i.price)}</span>
+            <span class="qty"><button data-dec="${i.id}">−</button><span>${cart[i.id] || 0}</span><button data-inc="${i.id}">＋</button></span></div>
+        </div></div>`).join('')}</div>`).join('')}`;
+  $('back').onclick = (e) => { e.preventDefault(); history.replaceState(null, '', location.pathname); renderShops(); };
+  document.querySelectorAll('[data-inc]').forEach((b) => (b.onclick = () => { cart[b.dataset.inc] = (cart[b.dataset.inc] || 0) + 1; saveCart(); renderMenu(); }));
+  document.querySelectorAll('[data-dec]').forEach((b) => (b.onclick = () => {
+    const k = b.dataset.dec; if (!cart[k]) return; if (!--cart[k]) delete cart[k]; saveCart(); renderMenu();
+  }));
+  $('bottom').classList.toggle('hidden', !count());
+  $('cartInfo').textContent = `共 ${count()} 份`;
+  $('cartTotal').textContent = App.money(subtotal());
+  $('next').textContent = '去結帳';
+  $('next').onclick = renderCheckout;
+}
+
+// ---------- 4. 結帳 ----------
+function renderCheckout() {
+  const fee = shop.delivery_fee;
+  const prof = JSON.parse(localStorage.getItem('foodProfile') || '{}');
+  $('main').innerHTML = `<div class="card"><a href="#" id="back" class="muted">‹ 返回菜單</a><h2 style="margin-top:8px">確認訂單</h2>
+      ${menu.filter((i) => cart[i.id]).map((i) => `<div class="row list-item"><span>${App.esc(i.name)} × ${cart[i.id]}</span><span>${App.money(i.price * cart[i.id])}</span></div>`).join('')}
+      <div class="row list-item"><span>外送費（${Food.km(shop.distance_m)}）</span><span>${App.money(fee)}</span></div>
+      <div class="row" style="padding-top:8px"><b>合計</b><b class="price">${App.money(subtotal() + fee)}</b></div></div>
+    <div class="card"><h2>外送資訊</h2>
+      <div class="row"><span>📍 ${App.esc(loc.address)}</span><a href="#" id="chg" class="muted">變更</a></div>
+      <label>收件人</label><input id="recipient" value="${App.esc(prof.recipient || '')}">
+      <label>手機</label><input id="phone" type="tel" value="${App.esc(prof.phone || '')}">
+      <label>備註（給商家／外送員）</label><input id="note" placeholder="例：不要香菜、放管理室">
+    </div>`;
+  $('back').onclick = (e) => { e.preventDefault(); renderMenu(); };
+  $('chg').onclick = (e) => { e.preventDefault(); renderLocation(() => openShop(shop.id).then(renderCheckout)); };
+  $('cartInfo').textContent = '以 LINE Pay 付款';
+  $('cartTotal').textContent = App.money(subtotal() + fee);
+  $('next').textContent = '前往 LINE Pay 付款';
+  $('next').onclick = submit;
+}
+
+async function submit() {
+  const recipient = $('recipient').value.trim(), phone = $('phone').value.trim();
+  if (!recipient || !phone) return App.toast('請填寫收件人與手機');
+  localStorage.setItem('foodProfile', JSON.stringify({ recipient, phone }));
+  $('next').disabled = true;
+  try {
+    const r = await App.api('/food/orders', { method: 'POST', body: {
+      merchantId: shop.id, items: Object.entries(cart).map(([menuItemId, quantity]) => ({ menuItemId: +menuItemId, quantity })),
+      recipient, phone, address: loc.address, lat: loc.lat, lng: loc.lng, note: $('note').value.trim(),
+    } });
+    sessionStorage.removeItem('foodCart');
+    App.goPay(r.paymentUrl);
+  } catch (e) { App.toast(e.message); $('next').disabled = false; }
+}
+
+(async () => {
+  try {
+    await App.init();
+    const shopId = new URLSearchParams(location.search).get('shop');
+    if (!loc) return renderLocation(shopId ? () => openShop(shopId) : renderShops);
+    shopId ? await openShop(shopId) : await renderShops();
+  } catch (e) { $('main').innerHTML = `<div class="empty">${App.esc(e.message)}</div>`; }
+})();
+</script>
+</body>
+</html>

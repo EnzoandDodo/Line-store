@@ -3,6 +3,8 @@ import { Hono } from 'hono';
 import * as orders from '../services/orders.js';
 import * as booking from '../services/booking.js';
 import * as notify from '../line/notify.js';
+import * as food from '../services/food.js';
+import * as foodNotify from '../line/foodNotify.js';
 
 const pay = new Hono();
 
@@ -46,6 +48,37 @@ pay.get('/mock', async (c) => {
   } catch {
     return result(c, 'error', order);
   }
+});
+
+// ---------- 外送訂單 ----------
+const foodResult = (c, status, orderNo) =>
+  c.redirect(orderNo ? `/liff/food/order.html?no=${encodeURIComponent(orderNo)}&pay=${status}` : `/pay/result.html?status=${status}`);
+
+async function foodPaid(c, run) {
+  const cx = c.get('cx');
+  try {
+    const { order, changed } = await run(cx);
+    if (changed) cx.waitUntil(foodNotify.orderPaid(cx, order).catch((e) => console.error('[food dispatch]', e.message)));
+    return foodResult(c, 'success', order.order_no);
+  } catch (err) {
+    console.error('[food pay]', err.message);
+    return foodResult(c, 'error', c.req.query('orderId') || c.req.query('orderNo'));
+  }
+}
+
+pay.get('/food/confirm', (c) => {
+  const transactionId = c.req.query('transactionId') || '';
+  const orderId = c.req.query('orderId') || '';
+  if (!/^\d+$/.test(transactionId) || !orderId) return foodResult(c, 'error');
+  return foodPaid(c, (cx) => food.confirmLinePay(cx, orderId, transactionId));
+});
+
+pay.get('/food/cancel', (c) => foodResult(c, 'cancel', c.req.query('orderId')));
+
+pay.get('/food/mock', (c) => {
+  const { config } = c.get('cx');
+  if (!config.devMode || config.linePayEnabled) return c.notFound();
+  return foodPaid(c, (cx) => food.markPaid(cx.db, c.req.query('orderNo') || '', `MOCK-${Date.now()}`));
 });
 
 export default pay;

@@ -290,3 +290,135 @@ test('D.STUDIO 模式：AI 使用 dstudio 的服務價格、預約須知與空�
   assert.equal(mine.contents.footer.contents[0].action.uri, 'https://liff.line.me/B?view=mine');
   assert.equal(keywordReply(config, '線上購物', settings), null); // 交給 AI
 });
+
+// ---------- 外送平台 ----------
+test('外送：距離、外送費與派單半徑計算', async () => {
+  const { distanceM, deliveryFee, dispatchRadiusM } = await import('../src/services/food.js');
+  const d = distanceM({ lat: 25.0330, lng: 121.5654 }, { lat: 25.0478, lng: 121.5170 }); // 101 → 台北車站 約 5.1 公里
+  assert.ok(d > 4900 && d < 5300, String(d));
+  assert.equal(deliveryFee(d), 30 + 6 * 10);
+  const tw = (msAgo) => new Date(Date.now() - msAgo + 8 * 3600 * 1000).toISOString().slice(0, 19).replace('T', ' ');
+  assert.equal(dispatchRadiusM(tw(10 * 1000)), 3000);
+  assert.equal(dispatchRadiusM(tw(2.5 * 60 * 1000)), 5000);
+  assert.equal(dispatchRadiusM(tw(60 * 60 * 1000)), 10000);
+});
+
+test('外送：商家註冊、上傳菜單、改價格、用戶下單付款、外送員搶單、即時 GPS 追蹤、送達', async () => {
+  const shop = { lat: 25.0330, lng: 121.5654 };
+  const home = { lat: 25.0400, lng: 121.5600 };
+  const as = (user) => (p, o = {}) => call(`/api/food${p}`, { ...o, user });
+  const merchant = as('m-boss');
+  const user = as('u-amy');
+  const rider = as('r-ken');
+  const rider2 = as('r-joe');
+
+  // 商家註冊
+  assert.equal((await merchant('/merchant/menu', { method: 'POST', body: { name: 'x', price: 1 } })).status, 403);
+  assert.equal((await merchant('/merchant', { method: 'PUT', body: { name: '阿明便當', phone: '0911', address: '信義路' } })).status, 400);
+  const reg = await merchant('/merchant', { method: 'PUT', body: { name: '阿明便當', phone: '02-2345-6789', address: '台北市信義路五段 7 號', ...shop } });
+  assert.equal(reg.status, 200, JSON.stringify(reg.data));
+  const merchantId = reg.data.merchant.id;
+
+  // 上傳整份菜單、修改價格、下架
+  const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  const menu = await merchant('/merchant/menu', { method: 'POST', body: { items: [
+    { name: '雞腿便當', price: 110, category: '便當', image: png }, { name: '排骨便當', price: 100 }, { name: '紅茶', price: 25 },
+  ] } });
+  assert.equal(menu.status, 200, JSON.stringify(menu.data));
+  const [leg, pork, tea] = menu.data;
+  assert.equal(leg.has_image, 1);
+  const img = await fetch(`${base}/api/food/images/menu/${leg.id}`);
+  assert.equal(img.headers.get('content-type'), 'image/png');
+  assert.equal((await merchant(`/merchant/menu/${leg.id}`, { method: 'PUT', body: { price: 120 } })).data.price, 120);
+  assert.equal((await merchant(`/merchant/menu/${leg.id}`, { method: 'PUT', body: { price: -5 } })).status, 400);
+  await merchant(`/merchant/menu/${tea.id}`, { method: 'DELETE' });
+  assert.equal((await user(`/merchant/menu/${pork.id}`, { method: 'PUT', body: { price: 1 } })).status, 403); // 別人不能改
+
+  // 用戶看到商家與菜單（依位置算外送費）
+  const list = await user(`/merchants?lat=${home.lat}&lng=${home.lng}`);
+  const found = list.data.find((m) => m.id === merchantId);
+  assert.ok(found && found.delivery_fee >= 30, JSON.stringify(list.data));
+  assert.equal((await user(`/merchants?lat=24.15&lng=120.67`)).data.find((m) => m.id === merchantId), undefined); // 台中：超出範圍
+  const detail = await user(`/merchants/${merchantId}`);
+  assert.deepEqual(detail.data.menu.map((i) => i.name), ['雞腿便當', '排骨便當']);
+
+  // 外送員註冊、上線、回報 GPS（一位在附近、一位在遠處）
+  assert.equal((await rider('/courier/location', { method: 'POST', body: shop })).status, 403);
+  await rider('/courier', { method: 'PUT', body: { name: 'Ken', phone: '0933333333', vehicle: 'scooter', plate: 'ABC-123' } });
+  await rider2('/courier', { method: 'PUT', body: { name: 'Joe', phone: '0944444444' } });
+  await rider('/courier/online', { method: 'PUT', body: { online: true, lat: 25.0340, lng: 121.5640 } });
+  await rider2('/courier/online', { method: 'PUT', body: { online: true, lat: 25.10, lng: 121.70 } }); // 約 15 公里外
+
+  // 下單（價格以伺服器為準）
+  assert.equal((await user('/orders', { method: 'POST', body: { merchantId, items: [{ menuItemId: tea.id, quantity: 1 }], recipient: 'Amy', phone: '0912345678', address: '松仁路', ...home } })).status, 400);
+  const o = await user('/orders', { method: 'POST', body: {
+    merchantId, items: [{ menuItemId: leg.id, quantity: 2 }, { menuItemId: pork.id, quantity: 1, price: 1 }],
+    recipient: 'Amy', phone: '0912345678', address: '台北市松仁路 100 號', note: '不要香菜', ...home,
+  } });
+  assert.equal(o.status, 200, JSON.stringify(o.data));
+  assert.equal(o.data.order.subtotal, 340);
+  assert.equal(o.data.order.amount, 340 + o.data.order.delivery_fee);
+  const no = o.data.order.order_no;
+  assert.equal((await rider('/courier/jobs')).data.length, 0); // 未付款不會派單
+
+  // 付款 → 導向追蹤頁
+  const pay = await call(pathOf(o.data.paymentUrl.web), { redirect: 'manual' });
+  assert.match(pay.res.headers.get('location'), new RegExp(`/liff/food/order.html\\?no=${no}&pay=success`));
+  assert.equal((await user(`/orders/${no}`)).data.order.status, 'paid');
+  assert.equal((await as('u-other')(`/orders/${no}`)).status, 404); // 別人看不到
+
+  // 附近的外送員看得到這張單（看不到用戶個資），遠處的看不到
+  const loc = await rider('/courier/location', { method: 'POST', body: { lat: 25.0341, lng: 121.5641, accuracy: 10 } });
+  const job = loc.data.jobs.find((j) => j.order_no === no);
+  assert.ok(job, JSON.stringify(loc.data));
+  assert.equal(job.phone, undefined);
+  assert.equal(job.address, undefined);
+  assert.equal((await rider2('/courier/jobs')).data.find((j) => j.order_no === no), undefined);
+  assert.equal((await rider2(`/courier/jobs/${no}/accept`, { method: 'POST' })).status, 400); // 太遠
+
+  // 接單前用戶看不到外送員位置
+  assert.equal((await user(`/orders/${no}`)).data.courier, null);
+
+  // 兩位附近外送員同時搶單，只有一位成功
+  const rider3 = as('r-ann');
+  await rider3('/courier', { method: 'PUT', body: { name: 'Ann', phone: '0955555555' } });
+  await rider3('/courier/online', { method: 'PUT', body: { online: true, lat: 25.0335, lng: 121.5650 } });
+  const grabs = await Promise.all([rider, rider3].map((r) => r(`/courier/jobs/${no}/accept`, { method: 'POST' })));
+  assert.deepEqual(grabs.map((g) => g.status).sort(), [200, 409]);
+  const winner = grabs[0].status === 200 ? rider : rider3;
+
+  // 接單後用戶畫面出現外送員即時 GPS
+  await winner('/courier/location', { method: 'POST', body: { lat: 25.0360, lng: 121.5620, heading: 90 } });
+  const t = await user(`/orders/${no}`);
+  assert.equal(t.data.order.status, 'accepted');
+  assert.equal(t.data.courier.lat, 25.0360);
+  assert.equal(t.data.courier.lng, 121.5620);
+  assert.ok(Date.now() - t.data.courier.loc_at < 60000);
+  const mine = await winner('/courier');
+  assert.equal(mine.data.job.address, '台北市松仁路 100 號'); // 接單後才看得到地址
+  assert.equal((await user(`/orders/${no}/cancel`, { method: 'POST' })).status, 400); // 已接單不能自行取消
+
+  // 商家備餐完成、外送員取餐、送達
+  assert.ok((await merchant(`/merchant/orders/${no}/ready`, { method: 'POST' })).data.ready_at);
+  assert.equal((await winner(`/courier/jobs/${no}/deliver`, { method: 'POST' })).status, 409); // 還沒取餐
+  assert.equal((await winner(`/courier/jobs/${no}/pickup`, { method: 'POST' })).data.status, 'picked_up');
+  assert.equal((await winner(`/courier/jobs/${no}/deliver`, { method: 'POST' })).data.status, 'delivered');
+  const done = await user(`/orders/${no}`);
+  assert.equal(done.data.order.status, 'delivered');
+  assert.equal(done.data.courier.lat, undefined); // 送達後不再提供位置
+  assert.equal((await winner('/courier')).data.history[0].order_no, no);
+  assert.equal((await merchant('/merchant/orders')).data[0].status, 'delivered');
+
+  // 商家拒單 → 退款；用戶取消未付款訂單
+  const o2 = await user('/orders', { method: 'POST', body: { merchantId, items: [{ menuItemId: pork.id, quantity: 1 }], recipient: 'Amy', phone: '0912345678', address: '松仁路', ...home } });
+  await call(pathOf(o2.data.paymentUrl.web), { redirect: 'manual' });
+  const rej = await merchant(`/merchant/orders/${o2.data.order.order_no}/reject`, { method: 'POST', body: { reason: '食材用完' } });
+  assert.equal(rej.data.status, 'refunded');
+  assert.equal((await rider(`/courier/jobs/${o2.data.order.order_no}/accept`, { method: 'POST' })).status, 409);
+  const o3 = await user('/orders', { method: 'POST', body: { merchantId, items: [{ menuItemId: pork.id, quantity: 1 }], recipient: 'Amy', phone: '0912345678', address: '松仁路', ...home } });
+  assert.equal((await user(`/orders/${o3.data.order.order_no}/cancel`, { method: 'POST' })).data.order.status, 'cancelled');
+
+  // 商家休息中不能下單
+  await merchant('/merchant/open', { method: 'PUT', body: { open: false } });
+  assert.equal((await user('/orders', { method: 'POST', body: { merchantId, items: [{ menuItemId: pork.id, quantity: 1 }], recipient: 'Amy', phone: '0912345678', address: '松仁路', ...home } })).status, 400);
+});

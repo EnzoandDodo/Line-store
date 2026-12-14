@@ -45,7 +45,7 @@ async function call(lp, method, uri, payload) {
 }
 
 /** 建立付款請求，回傳 { paymentUrl: { web, app }, transactionId } */
-export function requestPayment(config, { order, items, packageName }) {
+export function requestPayment(config, { order, items, packageName, confirmPath = '/pay/linepay/confirm', cancelPath = '/pay/linepay/cancel' }) {
   return call(config.linePay, 'POST', '/v3/payments/request', {
     amount: order.amount,
     currency: 'TWD',
@@ -57,8 +57,8 @@ export function requestPayment(config, { order, items, packageName }) {
       products: items.map((i) => ({ name: i.name.slice(0, 4000), quantity: i.quantity, price: i.price })),
     }],
     redirectUrls: {
-      confirmUrl: `${config.baseUrl}/pay/linepay/confirm`,
-      cancelUrl: `${config.baseUrl}/pay/linepay/cancel?orderId=${encodeURIComponent(order.order_no)}`,
+      confirmUrl: `${config.baseUrl}${confirmPath}`,
+      cancelUrl: `${config.baseUrl}${cancelPath}?orderId=${encodeURIComponent(order.order_no)}`,
     },
   });
 }

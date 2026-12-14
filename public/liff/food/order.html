@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>我的外送訂單</title>
+<link rel="stylesheet" href="../style.css">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="food.css">
+<script src="https://static.line-scdn.net/liff/edge/2/sdk.js" charset="utf-8"></script>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="../common.js"></script>
+<script src="food.js"></script>
+</head>
+<body class="food">
+<header><h1 id="title">🧾 我的訂單</h1><a href="index.html">繼續點餐</a></header>
+<main id="main"><div class="loading">載入中…</div></main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+const orderNo = (params.get('no') || '').replace(/[^\w-]/g, '');
+const STEPS = ['paid', 'accepted', 'picked_up', 'delivered'];
+const POLL_MS = 4000;
+let map, riderMarker, line, fitted = false, timer;
+
+async function renderList() {
+  const list = await App.api('/food/orders');
+  $('main').innerHTML = list.map((o) => `<a class="card" style="display:block;color:inherit;text-decoration:none" href="?no=${o.order_no}">
+    <div class="row"><b>${App.esc(o.merchant_name)}</b>${Food.badge(o.status)}</div>
+    <div class="muted">${App.esc(o.created_at)}・${o.items.map((i) => `${App.esc(i.name)}×${i.quantity}`).join('、')}</div>
+    <div class="price" style="margin-top:4px">${App.money(o.amount)}</div></a>`).join('') || '<div class="empty">還沒有訂單</div>';
+}
+
+function headline(o, c) {
+  switch (o.status) {
+    case 'pending': return ['💳 等待付款', '請在 20 分鐘內完成付款'];
+    case 'paid': return ['🔎 正在為您尋找外送員…', `${o.ready_at ? '餐點已備妥' : '商家正在準備餐點'}，附近的外送員會盡快接單`];
+    case 'accepted': return [`🛵 ${App.esc(c.name)} 正前往商家取餐`, o.ready_at ? '餐點已備妥' : '商家正在準備餐點'];
+    case 'picked_up': return [`🛵 ${App.esc(c.name)} 正在送餐給您`, '請留意手機，外送員抵達時可能會打給您'];
+    case 'delivered': return ['🎉 已送達', `送達時間 ${App.esc(o.delivered_at)}`];
+    case 'cancelled': return ['訂單已取消', App.esc(o.cancel_reason || '')];
+    case 'refunded': return ['↩️ 已取消並退款', App.esc(o.cancel_reason || '')];
+    default: return [o.status, ''];
+  }
+}
+
+function renderShell(d) {
+  const o = d.order;
+  $('title').textContent = o.merchant_name;
+  $('main').innerHTML = `
+    <div class="card"><div class="big" id="head"></div><div class="muted" id="sub"></div>
+      <div class="statusbar" id="bar">${STEPS.map(() => '<div></div>').join('')}</div></div>
+    <div class="card" id="mapCard"><div class="map tall" id="map"></div><div class="gps" id="gps" style="margin-top:6px"></div></div>
+    <div class="card hidden" id="rider"></div>
+    <div class="card"><h2>訂單 ${o.order_no}</h2>
+      ${o.items.map((i) => `<div class="row list-item"><span>${App.esc(i.name)} × ${i.quantity}</span><span>${App.money(i.price * i.quantity)}</span></div>`).join('')}
+      <div class="row list-item"><span>外送費</span><span>${App.money(o.delivery_fee)}</span></div>
+      <div class="row" style="padding-top:8px"><b>合計</b><b class="price">${App.money(o.amount)}</b></div>
+      <p class="muted">📍 ${App.esc(o.address)}<br>🏪 ${App.esc(o.merchant_address)}　☎ <a href="tel:${App.esc(o.merchant_phone)}">${App.esc(o.merchant_phone)}</a>${o.note ? `<br>📝 ${App.esc(o.note)}` : ''}</p>
+      <div id="actions"></div></div>`;
+  map = Food.map($('map'), [o.lat, o.lng], 15);
+  Food.marker(map, [o.merchant_lat, o.merchant_lng], '🏪');
+  Food.marker(map, [o.lat, o.lng], '🏠');
+  map.fitBounds([[o.merchant_lat, o.merchant_lng], [o.lat, o.lng]], { padding: [40, 40] });
+}
+
+function update(d) {
+  const o = d.order, c = d.courier;
+  const [h, s] = headline(o, c);
+  $('head').innerHTML = h; $('sub').innerHTML = s;
+  const idx = STEPS.indexOf(o.status);
+  [...$('bar').children].forEach((el, i) => el.classList.toggle('on', i <= idx));
+
+  // 外送員資訊與即時位置
+  if (c) {
+    $('rider').classList.remove('hidden');
+    $('rider').innerHTML = `<div class="row"><div><b>${App.esc(c.name)}</b><div class="muted">${Food.VEHICLE[c.vehicle] || ''} ${App.esc(c.plate || '')}</div></div>
+      ${c.phone ? `<a class="btn sm" href="tel:${App.esc(c.phone)}">📞 撥打</a>` : ''}</div>`;
+  }
+  if (c && c.lat != null) {
+    const ll = [c.lat, c.lng];
+    if (!riderMarker) riderMarker = Food.marker(map, ll, '🛵', 'rider'); else riderMarker.setLatLng(ll);
+    const target = o.status === 'accepted' ? [o.merchant_lat, o.merchant_lng] : [o.lat, o.lng];
+    if (line) line.setLatLngs([ll, target]); else line = L.polyline([ll, target], { color: '#e21b70', dashArray: '6 8', weight: 3 }).addTo(map);
+    if (!fitted) { map.fitBounds([ll, [o.lat, o.lng], [o.merchant_lat, o.merchant_lng]], { padding: [40, 40] }); fitted = true; }
+    $('gps').className = 'gps ' + (Date.now() - c.loc_at < 60000 ? 'ok' : 'bad');
+    $('gps').textContent = `外送員位置更新於 ${Food.ago(c.loc_at)}`;
+  } else {
+    if (riderMarker) { riderMarker.remove(); riderMarker = null; }
+    if (line) { line.remove(); line = null; }
+    $('gps').textContent = '';
+  }
+
+  const acts = [];
+  if (o.status === 'pending') acts.push('<button class="btn" id="pay">前往 LINE Pay 付款</button>');
+  if (['pending', 'paid'].includes(o.status)) acts.push('<button class="btn ghost" id="cancel" style="margin-top:8px">取消訂單</button>');
+  $('actions').innerHTML = acts.join('');
+  if ($('pay')) $('pay').onclick = async () => App.goPay((await App.api(`/food/orders/${o.order_no}/pay`, { method: 'POST' })).paymentUrl);
+  if ($('cancel')) $('cancel').onclick = async () => {
+    if (!confirm(o.status === 'paid' ? '確定取消並退款？' : '確定取消訂單？')) return;
+    try { update(await App.api(`/food/orders/${o.order_no}/cancel`, { method: 'POST' })); } catch (e) { App.toast(e.message); }
+  };
+  return ['pending', 'paid', 'accepted', 'picked_up'].includes(o.status);
+}
+
+async function track() {
+  const first = await App.api(`/food/orders/${orderNo}`);
+  renderShell(first);
+  let live = update(first);
+  const pay = params.get('pay');
+  if (pay === 'cancel') App.toast('付款未完成，可稍後重新付款');
+  if (pay === 'error') App.toast('付款失敗，請重新付款');
+  const tick = async () => {
+    if (document.hidden) return;
+    try { live = update(await App.api(`/food/orders/${orderNo}`)); } catch { /* 網路不穩時下次再試 */ }
+    if (!live) clearInterval(timer);
+  };
+  if (live) timer = setInterval(tick, POLL_MS);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && live) tick(); });
+}
+
+(async () => {
+  try {
+    await App.init();
+    orderNo ? await track() : await renderList();
+  } catch (e) { $('main').innerHTML = `<div class="empty">${App.esc(e.message)}</div>`; }
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>商家後台</title>
+<link rel="stylesheet" href="../style.css">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="food.css">
+<script src="https://static.line-scdn.net/liff/edge/2/sdk.js" charset="utf-8"></script>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="../common.js"></script>
+<script src="food.js"></script>
+</head>
+<body class="food">
+<header><h1 id="title">🏪 商家後台</h1><label class="switch hidden" id="openWrap" style="color:#fff;margin:0"><input type="checkbox" id="open"> 營業中</label></header>
+<div class="tabs hidden" id="tabs"><button data-t="orders" class="on">訂單</button><button data-t="menu">菜單</button><button data-t="shop">店家資料</button></div>
+<main id="main"><div class="loading">載入中…</div></main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let merchant = null, menu = [], tab = 'orders', timer, lastCount = -1;
+
+function setTab(t) {
+  tab = t; clearInterval(timer);
+  document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.t === t));
+  ({ orders: renderOrders, menu: renderMenu, shop: renderShop })[t]();
+}
+document.querySelectorAll('#tabs button').forEach((b) => (b.onclick = () => setTab(b.dataset.t)));
+
+async function load() {
+  const d = await App.api('/food/merchant');
+  merchant = d.merchant; menu = d.menu;
+  $('tabs').classList.toggle('hidden', !merchant);
+  $('openWrap').classList.toggle('hidden', !merchant);
+  if (merchant) { $('title').textContent = `🏪 ${merchant.name}`; $('open').checked = !!merchant.is_open; }
+}
+
+$('open').onchange = async () => {
+  try { merchant = (await App.api('/food/merchant/open', { method: 'PUT', body: { open: $('open').checked } })).merchant; App.toast(merchant.is_open ? '已開始營業' : '已暫停營業'); }
+  catch (e) { App.toast(e.message); }
+};
+
+// ---------- 訂單 ----------
+async function renderOrders() {
+  const draw = async () => {
+    const list = await App.api('/food/merchant/orders');
+    const active = list.filter((o) => ['paid', 'accepted', 'picked_up'].includes(o.status));
+    if (lastCount >= 0 && active.length > lastCount) { App.toast('🔔 有新訂單！'); navigator.vibrate?.(300); }
+    lastCount = active.length;
+    const card = (o) => `<div class="card"><div class="row"><b>#${o.order_no.slice(-6)}</b>${Food.badge(o.status)}</div>
+      <div class="muted">${App.esc(o.paid_at || o.created_at)}・${App.esc(o.recipient)}</div>
+      ${o.items.map((i) => `<div class="row list-item"><span>${App.esc(i.name)}</span><b>× ${i.quantity}</b></div>`).join('')}
+      ${o.note ? `<p>📝 ${App.esc(o.note)}</p>` : ''}
+      <div class="row"><span class="muted">餐點 ${App.money(o.subtotal)}</span>
+        ${['paid', 'accepted'].includes(o.status) ? `<span>${o.ready_at ? '<span class="badge ok">已備妥</span>'
+          : `<button class="btn sm green" data-ready="${o.order_no}">備餐完成</button>`}
+          <button class="btn sm ghost" data-reject="${o.order_no}">拒單</button></span>` : ''}</div></div>`;
+    const done = list.filter((o) => !active.includes(o));
+    $('main').innerHTML = (active.map(card).join('') || '<div class="empty">目前沒有進行中的訂單</div>')
+      + (done.length ? `<h3 class="muted" style="margin:16px 4px 8px">歷史訂單</h3>${done.slice(0, 20).map(card).join('')}` : '');
+    document.querySelectorAll('[data-ready]').forEach((b) => (b.onclick = () => act(`/food/merchant/orders/${b.dataset.ready}/ready`)));
+    document.querySelectorAll('[data-reject]').forEach((b) => (b.onclick = () => {
+      const reason = prompt('拒單原因（會通知客人並自動退款）', '餐點售完');
+      if (reason !== null) act(`/food/merchant/orders/${b.dataset.reject}/reject`, { reason });
+    }));
+  };
+  const act = async (path, body) => { try { await App.api(path, { method: 'POST', body }); await draw(); } catch (e) { App.toast(e.message); } };
+  await draw();
+  timer = setInterval(() => !document.hidden && draw().catch(() => {}), 10000);
+}
+
+// ---------- 菜單 ----------
+function renderMenu() {
+  $('main').innerHTML = `
+    <div class="card"><h2>菜單（${menu.length} 項）</h2>
+      ${menu.map((i) => `<div class="dish list-item" data-id="${i.id}"><div class="img">${Food.img('menu', i)}</div>
+        <div class="info"><div class="row"><b>${App.esc(i.name)}</b><span class="muted">${App.esc(i.category || '')}</span></div>
+          <div style="display:flex;gap:8px;margin-top:6px;align-items:center;flex-wrap:wrap">
+            <input type="number" min="0" value="${i.price}" class="price-in" style="max-width:110px">
+            <button class="btn sm save">改價</button>
+            <label class="switch" style="margin:0;white-space:nowrap"><input type="checkbox" class="avail" ${i.is_available ? 'checked' : ''}> 供應中</label>
+          </div>
+          <div style="margin-top:6px"><a href="#" class="muted edit">編輯</a>　<a href="#" class="muted del">刪除</a></div>
+        </div></div>`).join('') || '<div class="empty">還沒有餐點，請在下方新增或上傳菜單</div>'}
+    </div>
+    <div class="card" id="form"></div>
+    <div class="card"><h2>📤 一次上傳整份菜單</h2>
+      <p class="muted">每行一項：<b>品名,價格,分類,說明</b>（分類、說明可省略）。可直接貼上，或選擇 CSV 檔。</p>
+      <textarea id="bulk" placeholder="雞腿便當,120,便當,附三樣配菜&#10;排骨便當,100,便當&#10;紅茶,25,飲料"></textarea>
+      <div class="inline" style="margin-top:8px"><input type="file" id="csv" accept=".csv,.txt,text/csv,text/plain"><button class="btn" id="upload">上傳</button></div>
+    </div>`;
+  editForm();
+  document.querySelectorAll('.dish[data-id]').forEach((row) => {
+    const id = +row.dataset.id;
+    const put = async (body, msg) => {
+      try { const u = await App.api(`/food/merchant/menu/${id}`, { method: 'PUT', body }); menu = menu.map((x) => (x.id === id ? u : x)); App.toast(msg); }
+      catch (e) { App.toast(e.message); }
+    };
+    row.querySelector('.save').onclick = () => put({ price: +row.querySelector('.price-in').value }, '價格已更新');
+    row.querySelector('.avail').onchange = (e) => put({ is_available: e.target.checked }, e.target.checked ? '已恢復供應' : '已標示售完');
+    row.querySelector('.edit').onclick = (e) => { e.preventDefault(); editForm(menu.find((x) => x.id === id)); $('form').scrollIntoView({ behavior: 'smooth' }); };
+    row.querySelector('.del').onclick = async (e) => {
+      e.preventDefault();
+      if (!confirm('確定刪除這項餐點？')) return;
+      try { await App.api(`/food/merchant/menu/${id}`, { method: 'DELETE' }); menu = menu.filter((x) => x.id !== id); renderMenu(); } catch (err) { App.toast(err.message); }
+    };
+  });
+  $('csv').onchange = async () => { const f = $('csv').files[0]; if (f) $('bulk').value = await f.text(); };
+  $('upload').onclick = async () => {
+    const items = $('bulk').value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
+      .filter((l) => !/^品名\s*,/.test(l)) // 略過標題列
+      .map((l) => { const [name, price, category, ...desc] = l.split(/[,，\t]/).map((s) => s.trim()); return { name, price: Number(price), category, description: desc.join(',') }; });
+    if (!items.length) return App.toast('請輸入菜單內容');
+    try { menu = await App.api('/food/merchant/menu', { method: 'POST', body: { items } }); App.toast(`已上傳 ${items.length} 項`); renderMenu(); }
+    catch (e) { App.toast(e.message); }
+  };
+}
+
+function editForm(item) {
+  let image; // undefined = 不變
+  $('form').innerHTML = `<h2>${item ? '編輯餐點' : '➕ 新增餐點'}</h2>
+    <label>品名</label><input id="f-name" value="${App.esc(item?.name || '')}">
+    <div class="inline"><div><label>價格</label><input id="f-price" type="number" min="0" value="${item?.price ?? ''}"></div>
+      <div><label>分類</label><input id="f-cat" value="${App.esc(item?.category || '')}" placeholder="例：便當、飲料"></div></div>
+    <label>說明</label><input id="f-desc" value="${App.esc(item?.description || '')}">
+    <label>照片</label><input id="f-img" type="file" accept="image/*">
+    <div style="height:12px"></div><button class="btn" id="f-save">${item ? '儲存' : '新增'}</button>
+    ${item ? '<button class="btn ghost" id="f-cancel" style="margin-top:8px">取消</button>' : ''}`;
+  $('f-img').onchange = async () => { try { image = await Food.resizeImage($('f-img').files[0]); } catch (e) { App.toast(e.message); } };
+  if (item) $('f-cancel').onclick = () => editForm();
+  $('f-save').onclick = async () => {
+    const body = { name: $('f-name').value, price: Number($('f-price').value), category: $('f-cat').value, description: $('f-desc').value };
+    if (image !== undefined) body.image = image;
+    try {
+      if (item) { const u = await App.api(`/food/merchant/menu/${item.id}`, { method: 'PUT', body }); menu = menu.map((x) => (x.id === item.id ? u : x)); }
+      else menu = await App.api('/food/merchant/menu', { method: 'POST', body });
+      App.toast('已儲存'); renderMenu();
+    } catch (e) { App.toast(e.message); }
+  };
+}
+
+// ---------- 店家資料（註冊 / 修改）----------
+function renderShop() {
+  const m = merchant || {};
+  let image;
+  $('main').innerHTML = `<div class="card"><h2>${merchant ? '店家資料' : '🏪 商家註冊'}</h2>
+    ${merchant ? '' : '<p class="muted">填寫資料並在地圖上標示店面位置，完成後即可上傳菜單開始接單。</p>'}
+    <label>店名</label><input id="name" value="${App.esc(m.name || '')}">
+    <label>電話</label><input id="phone" type="tel" value="${App.esc(m.phone || '')}">
+    <label>地址</label><input id="address" value="${App.esc(m.address || '')}">
+    <label>店面位置（拖動地圖讓圖釘對準店門口）</label><div class="map" id="map"></div>
+    <button class="btn ghost" id="me" style="margin-top:8px">📡 使用目前位置</button>
+    <label>介紹</label><textarea id="desc">${App.esc(m.description || '')}</textarea>
+    <label>平均備餐時間（分鐘）</label><input id="prep" type="number" min="0" max="180" value="${m.prep_min ?? 15}">
+    <label>封面照片</label><input id="img" type="file" accept="image/*">
+    <div style="height:12px"></div><button class="btn" id="save">${merchant ? '儲存' : '完成註冊'}</button></div>`;
+  const p = Food.picker($('map'), merchant ? { lat: m.lat, lng: m.lng } : null);
+  if (!merchant) p.locateMe();
+  $('me').onclick = () => p.locateMe();
+  $('img').onchange = async () => { try { image = await Food.resizeImage($('img').files[0], 960); } catch (e) { App.toast(e.message); } };
+  $('save').onclick = async () => {
+    const body = { name: $('name').value, phone: $('phone').value, address: $('address').value, description: $('desc').value, prep_min: +$('prep').value, ...p.get() };
+    if (image !== undefined) body.image = image;
+    try {
+      const isNew = !merchant;
+      merchant = (await App.api('/food/merchant', { method: 'PUT', body })).merchant;
+      await load();
+      App.toast(isNew ? '註冊完成！請新增菜單' : '已儲存');
+      setTab(isNew ? 'menu' : 'shop');
+    } catch (e) { App.toast(e.message); }
+  };
+}
+
+(async () => {
+  try {
+    await App.init();
+    await load();
+    merchant ? setTab('orders') : renderShop();
+  } catch (e) { $('main').innerHTML = `<div class="empty">${App.esc(e.message)}</div>`; }
+})();
+</script>
+</body>
+</html>
