@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>手機跑 Qwen</title>
+<meta name="description" content="在瀏覽器裡下載並執行 Qwen 開源模型（WebLLM + WebGPU），可選不同大小，完全在本機運算。">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0e1116);--panel:light-dark(#f3f4f6,#171b22);--line:light-dark(#d9dce1,#2a303a);--ink:light-dark(#12151a,#e9ecf1);--mute:light-dark(#5b6270,#9aa3b2);--acc:#e8590c;--acc2:light-dark(#fff1e8,#2a1a10);--ok:#2b8a3e}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"PingFang TC","Noto Sans TC",sans-serif;overflow-x:clip}
+header{padding:20px 16px 8px;max-width:820px;margin:auto}
+h1{font-size:30px;line-height:1.1;margin:0 0 6px}
+header p{margin:0;color:var(--mute);font-size:14px}
+main{max-width:820px;margin:auto;padding:8px 16px 24px;display:grid;gap:14px}
+.warn{background:#fff3bf;color:#5c4400;border-radius:10px;padding:10px 12px;font-size:14px}
+.warn.err{background:#ffe3e3;color:#7a1010}
+.models{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px}
+.m{border:2px solid var(--line);border-radius:12px;padding:12px;background:var(--panel);cursor:pointer;text-align:start;color:inherit;font:inherit;min-height:44px}
+.m[aria-pressed=true]{border-color:var(--acc);background:var(--acc2)}
+.m b{display:block;font-size:20px}
+.m small{display:block;color:var(--mute);font-size:13px}
+.m .tag{display:inline-block;font-size:12px;padding:1px 7px;border-radius:99px;background:var(--ok);color:#fff;margin-top:4px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+button.b{min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);font:inherit;cursor:pointer}
+button.b.pri{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600}
+button.b:disabled{opacity:.45;cursor:not-allowed}
+button:focus-visible,textarea:focus-visible,select:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+label.chk{display:flex;gap:6px;align-items:center;font-size:14px;color:var(--mute);min-height:44px}
+select{font:inherit;font-size:16px;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);padding:0 10px}
+.prog{height:10px;background:var(--panel);border-radius:99px;overflow:hidden;border:1px solid var(--line)}
+.prog i{display:block;height:100%;width:0;background:var(--acc);transition:width .2s}
+#status{font-size:13px;color:var(--mute);margin-top:4px;overflow-wrap:anywhere}
+#chat{border:1px solid var(--line);border-radius:14px;min-height:260px;max-height:60vh;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:10px;background:var(--panel)}
+.msg{max-width:92%;padding:9px 12px;border-radius:12px;white-space:pre-wrap;overflow-wrap:anywhere}
+.u{align-self:flex-end;background:var(--acc);color:#fff}
+.a{align-self:flex-start;background:var(--bg);border:1px solid var(--line)}
+.a details{font-size:13px;color:var(--mute);margin-bottom:6px}
+.a details div{white-space:pre-wrap}
+.empty{color:var(--mute);font-size:14px;margin:auto;text-align:center}
+.stats{font-size:12px;color:var(--mute);margin-top:4px}
+form{display:flex;gap:8px;align-items:flex-end}
+textarea{flex:1;font:inherit;font-size:16px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:10px;resize:vertical;min-height:48px;max-height:200px}
+footer{max-width:820px;margin:auto;padding:0 16px 28px;font-size:13px;color:var(--mute)}
+@media(prefers-reduced-motion:reduce){.prog i{transition:none}}
+</style>
+</head>
+<body>
+<header>
+  <h1>手機跑 Qwen</h1>
+  <p>選一個大小 → 下載 → 直接在手機瀏覽器裡執行。全部在本機運算，對話不會上傳。</p>
+</header>
+<main>
+  <div id="gpuMsg" class="warn" hidden></div>
+
+  <section>
+    <div class="row" style="justify-content:space-between;margin-bottom:8px">
+      <strong>1. 選模型</strong>
+      <select id="family" aria-label="模型系列">
+        <option value="Qwen3.5-">Qwen3.5（最新）</option>
+        <option value="Qwen3-">Qwen3</option>
+        <option value="Qwen2.5-Coder-">Qwen2.5-Coder（寫程式）</option>
+        <option value="Qwen2.5-">Qwen2.5</option>
+      </select>
+    </div>
+    <div id="models" class="models"></div>
+  </section>
+
+  <section>
+    <strong>2. 下載並載入</strong>
+    <div class="row" style="margin-top:8px">
+      <button id="load" class="b pri" disabled>下載並開始</button>
+      <button id="unload" class="b" disabled>卸載</button>
+      <button id="del" class="b" disabled>刪除快取</button>
+    </div>
+    <div class="prog" style="margin-top:10px"><i id="bar"></i></div>
+    <div id="status">正在載入 WebLLM…</div>
+  </section>
+
+  <section>
+    <div class="row" style="justify-content:space-between">
+      <strong>3. 對話</strong>
+      <div class="row">
+        <label class="chk"><input type="checkbox" id="think"> 思考模式</label>
+        <button id="clear" class="b">清除對話</button>
+      </div>
+    </div>
+    <div id="chat" aria-live="polite"><div class="empty">模型載入後就可以開始聊天</div></div>
+    <form id="form" style="margin-top:10px">
+      <textarea id="input" rows="2" placeholder="輸入訊息…（Enter 送出，Shift+Enter 換行）" disabled></textarea>
+      <button id="send" class="b pri" disabled>送出</button>
+    </form>
+  </section>
+</main>
+<footer>
+  使用 <a href="https://github.com/mlc-ai/web-llm">WebLLM</a>（MLC）在 WebGPU 上執行。模型第一次下載後會存在瀏覽器快取，下次不用重新下載。
+  手機建議：6GB RAM 選 0.8B，8GB 選 2B，12GB 以上才試 4B；9B 通常只適合電腦。
+</footer>
+
+<script type="module">
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const setStatus = t => { $('status').textContent = t; };
+const setBar = p => { $('bar').style.width = Math.round(p * 100) + '%'; };
+
+let webllm, engine = null, loadedId = null, busy = false, f16 = false, selected = null, gpuOk = false, generating = false;
+let history = [];
+
+// ---- WebGPU check ----
+async function checkGPU() {
+  if (!('gpu' in navigator)) {
+    const m = $('gpuMsg');
+    m.hidden = false; m.classList.add('err');
+    m.textContent = '這個瀏覽器不支援 WebGPU，無法執行。Android 請用最新版 Chrome；iPhone 請升級到 iOS 26 並使用 Safari；電腦請用 Chrome / Edge。另外網頁必須用 https 開啟。';
+    return false;
+  }
+  try {
+    const ad = await navigator.gpu.requestAdapter();
+    if (!ad) throw new Error('no adapter');
+    f16 = ad.features.has('shader-f16');
+    return true;
+  } catch {
+    const m = $('gpuMsg');
+    m.hidden = false; m.classList.add('err');
+    m.textContent = '找不到可用的 GPU（WebGPU adapter）。請確認瀏覽器已啟用 WebGPU。';
+    return false;
+  }
+}
+
+// ---- model list ----
+function familyModels(prefix) {
+  const quant = f16 ? 'q4f16_1' : 'q4f32_1';
+  const list = webllm.prebuiltAppConfig.model_list.filter(m =>
+    m.model_id.startsWith(prefix) && m.model_id.includes(quant) &&
+    !/Math/.test(m.model_id) &&
+    !(prefix === 'Qwen2.5-' && m.model_id.startsWith('Qwen2.5-Coder')) &&
+    !(prefix === 'Qwen3-' && m.model_id.startsWith('Qwen3.5')));
+  const size = id => parseFloat((id.match(/-(\d+(?:\.\d+)?)B/) || [0, 0])[1]);
+  return list.sort((a, b) => size(a.model_id) - size(b.model_id)).map(m => ({
+    id: m.model_id, size: size(m.model_id), vram: m.vram_required_MB || 0,
+    ctx: m.overrides?.context_window_size
+  }));
+}
+
+async function renderModels() {
+  const ms = familyModels($('family').value);
+  if (!ms.some(m => m.id === selected)) selected = (ms.find(m => m.size >= 1.5) || ms[0])?.id || null;
+  const cached = await Promise.all(ms.map(m => webllm.hasModelInCache(m.id).catch(() => false)));
+  $('models').innerHTML = ms.map((m, i) => `
+    <button type="button" class="m" data-id="${esc(m.id)}" aria-pressed="${m.id === selected}">
+      <b>${esc(m.size)}B</b>
+      <small>需約 ${(m.vram / 1024).toFixed(1)} GB 記憶體</small>
+      <small>${m.size <= 1 ? '最快、一般手機' : m.size <= 2 ? '平衡、推薦手機' : m.size <= 4 ? '較強、旗艦手機' : '最強、建議電腦'}</small>
+      ${cached[i] ? '<span class="tag">已下載</span>' : ''}
+      ${m.id === loadedId ? '<span class="tag" style="background:var(--acc)">執行中</span>' : ''}
+    </button>`).join('') || '<div class="empty">這個系列沒有可用模型</div>';
+  updateButtons();
+}
+
+function updateButtons() {
+  $('load').disabled = !gpuOk || busy || !selected || selected === loadedId;
+  $('unload').disabled = busy || !engine;
+  $('del').disabled = busy || !selected;
+  $('input').disabled = !engine || busy && !generating;
+  $('send').disabled = !engine || (busy && !generating);
+  $('send').textContent = generating ? '停止' : '送出';
+}
+
+// ---- load / unload / delete ----
+async function load() {
+  if (!selected) return;
+  busy = true; updateButtons(); setBar(0);
+  const id = selected;
+  const t0 = performance.now();
+  try {
+    if (engine) { await engine.unload(); engine = null; loadedId = null; }
+    engine = await webllm.CreateMLCEngine(id, {
+      initProgressCallback: r => { setBar(r.progress || 0); setStatus(r.text); }
+    });
+    loadedId = id; history = [];
+    setBar(1);
+    setStatus(`✔ ${id} 已就緒（${((performance.now() - t0) / 1000).toFixed(1)} 秒）`);
+    renderChat();
+  } catch (e) {
+    engine = null; loadedId = null;
+    setStatus('載入失敗：' + (e?.message || e) + '　→ 可能是記憶體不足，請改選較小的模型。');
+  }
+  busy = false; await renderModels(); $('input').focus();
+}
+
+async function unload() {
+  if (!engine) return;
+  busy = true; updateButtons();
+  await engine.unload().catch(() => {});
+  engine = null; loadedId = null; busy = false;
+  setBar(0); setStatus('已卸載，記憶體已釋放。');
+  renderModels(); renderChat();
+}
+
+async function del() {
+  if (!selected) return;
+  if (selected === loadedId) await unload();
+  busy = true; updateButtons();
+  try { await webllm.deleteModelAllInfoInCache(selected); setStatus(`已刪除 ${selected} 的快取。`); }
+  catch (e) { setStatus('刪除失敗：' + (e?.message || e)); }
+  busy = false; renderModels();
+}
+
+// ---- chat ----
+function splitThink(text) {
+  const m = text.match(/^\s*<think>([\s\S]*?)(<\/think>|$)([\s\S]*)$/);
+  if (!m) return { think: '', answer: text, open: false };
+  return { think: m[1].trim(), answer: m[3].trim(), open: !m[2] };
+}
+function bubble(msg) {
+  if (msg.role === 'user') return `<div class="msg u">${esc(msg.content)}</div>`;
+  const { think, answer, open } = splitThink(msg.content);
+  return `<div class="msg a">${think ? `<details ${open ? 'open' : ''}><summary>${open ? '思考中…' : '思考過程'}</summary><div>${esc(think)}</div></details>` : ''}${esc(answer) || (open ? '' : '…')}${msg.stats ? `<div class="stats">${esc(msg.stats)}</div>` : ''}</div>`;
+}
+function renderChat() {
+  const c = $('chat');
+  c.innerHTML = history.length ? history.map(bubble).join('')
+    : `<div class="empty">${engine ? '模型已就緒，輸入訊息開始聊天' : '模型載入後就可以開始聊天'}</div>`;
+  c.scrollTop = c.scrollHeight;
+  updateButtons();
+}
+
+async function send(text) {
+  history.push({ role: 'user', content: text });
+  const reply = { role: 'assistant', content: '' };
+  history.push(reply);
+  generating = true; busy = true; renderChat();
+  const t0 = performance.now(); let n = 0;
+  try {
+    const msgs = history.slice(0, -1).map(m => ({ role: m.role, content: m.role === 'assistant' ? splitThink(m.content).answer : m.content }));
+    const stream = await engine.chat.completions.create({
+      messages: msgs, stream: true, temperature: 0.7,
+      extra_body: { enable_thinking: $('think').checked }
+    });
+    let last = 0;
+    for await (const ch of stream) {
+      const d = ch.choices[0]?.delta?.content || '';
+      if (d) { reply.content += d; n++; }
+      const now = performance.now();
+      if (now - last > 60) { renderChat(); last = now; }
+    }
+    const s = (performance.now() - t0) / 1000;
+    reply.stats = `${n} tokens · ${(n / s).toFixed(1)} tokens/秒`;
+  } catch (e) {
+    reply.content += (reply.content ? '\n' : '') + '［錯誤］' + (e?.message || e);
+  }
+  generating = false; busy = false; renderChat();
+}
+
+// ---- events ----
+$('family').addEventListener('change', () => webllm && renderModels());
+$('models').addEventListener('click', e => {
+  const b = e.target.closest('.m'); if (!b || busy) return;
+  selected = b.dataset.id; renderModels();
+});
+$('load').addEventListener('click', load);
+$('unload').addEventListener('click', unload);
+$('del').addEventListener('click', del);
+$('clear').addEventListener('click', () => { if (generating) return; history = []; engine?.resetChat?.(); renderChat(); });
+$('form').addEventListener('submit', e => {
+  e.preventDefault();
+  if (generating) { engine?.interruptGenerate(); return; }
+  const t = $('input').value.trim();
+  if (!t || !engine) return;
+  $('input').value = '';
+  send(t);
+});
+$('input').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('form').requestSubmit(); }
+});
+
+// ---- init ----
+(async () => {
+  const ok = gpuOk = await checkGPU();
+  try {
+    webllm = await import('https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.89/+esm');
+  } catch (e) {
+    setStatus('無法載入 WebLLM 函式庫（需要網路）：' + (e?.message || e));
+    return;
+  }
+  await renderModels();
+  setStatus(ok ? `準備就緒${f16 ? '' : '（此 GPU 不支援 f16，改用 q4f32 版本，檔案較大）'}。選好大小後按「下載並開始」。`
+               : 'WebGPU 不可用，只能瀏覽模型清單。');
+})();
+}
+</script>
+</body>
+</html>
